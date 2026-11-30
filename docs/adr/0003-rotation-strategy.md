@@ -45,7 +45,7 @@ The U7 go/no-go and U9 both say yes:
   ([U7](../../spike/m0/RESULTS.md#u7-compaction-as-rotation-the-primary-hypothesis-405),
   [U9](../../spike/m0/RESULTS.md#u9-does-compact-manual-and-auto-keep-an-active-goal-407)).
 - **Ralph's packet replaces the conversation.** The next turn's context is the
-  fresh-session baseline (system prompt and tools) plus the packet: 43,582
+  fresh-session baseline (system prompt, tools and injected context) plus the packet: 43,582
   tokens against 43,865 for a fresh session, and `messageCount` went 454 → 23
   ([U7 §2](../../spike/m0/RESULTS.md#2-the-packet-becomes-the-new-context)).
 - **The evaluator re-judges from re-surfaced evidence.** When the packet asked
