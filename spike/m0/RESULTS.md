@@ -726,14 +726,14 @@ the call instead, as the probe does with `packet`.
 
 **Result: no-go on this build. `GetGoal`, `SetGoal` and `PauseGoal` are
 declared in 2.1.332's mod types but are not registered in CLI sessions,
-interactive or `-p`.** `$.tool.call` rejects both before any permission
-check, so there is no approval dialog to observe.
+interactive or `-p`.** `$.tool.call` rejects both with a tool-lookup error
+(`no tool named …`), and no approval dialog appeared.
 
 | Check | `-p` | Interactive |
 |---|---|---|
 | `$.tool.call({ tool: 'GetGoal' })` from a hook | rejected: `$.tool.call: no tool named "GetGoal" in this session`, before and while a goal was active ([`u8-headless`](evidence/u8-headless/events.jsonl) 18:50:53 and 18:51:53; [`p1.1-multi-turn`](evidence/p1.1-multi-turn/events.jsonl)) | same, with a goal active ([`u7-u8-interactive`](evidence/u7-u8-interactive/events.jsonl) 17:31:46) |
 | `$.tool.call({ tool: 'SetGoal', condition })` | rejected: `no tool named "SetGoal" in this session` (18:50:53) | same ([`u8-interactive-setgoal`](evidence/u8-interactive-setgoal/events.jsonl) 18:52:50); no dialog appeared |
-| `$.tool.list()`, which includes deferred MCP tools, filtered for "goal" | `[]` | `[]`, with and without an active goal |
+| `$.tool.list()` filtered for "goal" (unfiltered it lists deferred MCP tools such as `mcp__plan__*`, which the API request below does not carry) | `[]` ([`u8-headless`](evidence/u8-headless/events.jsonl) 18:50:53) | `[]`, with and without an active goal ([`u7-u8-interactive`](evidence/u7-u8-interactive/events.jsonl) 17:30:41, 17:31:39; unfiltered 17:32:49) |
 | The tools in the recorded API request | — | `Agent, AskUserQuestion, Bash, Edit, ListAgents, Read, ReportFindings, ScheduleWakeup, Skill, ToolSearch, Workflow, DeferredToolPlaceholder, Write, advisor` ([`transcript-goal-compact-tools.jsonl`](evidence/u7-u8-interactive/transcript-goal-compact-tools.jsonl)) |
 | Asking the model | — | "GetGoal: absent / SetGoal: absent / PauseGoal: absent". `ToolSearch` for "goal": "no deferred tools matching" ([`transcript-goal-tool-questions.jsonl`](evidence/u7-u8-interactive/transcript-goal-tool-questions.jsonl)) |
 
@@ -754,11 +754,26 @@ check it.
   carries `iterations`, `durationMs` and `tokens` (37, 284026, 8549 in the U7
   interactive run). A pause after the 9-block cap is not a `goal_status`
   record but a `system`/`informational` row, "Goal paused · goal checks kept
-  finding it unmet this turn · send a message to continue". This format is
-  private and undocumented.
+  finding it unmet this turn · send a message to continue"
+  ([`transcript-goal-paused.jsonl`](evidence/u7-u8-interactive/transcript-goal-paused.jsonl)).
+  This format is private and undocumented. Because only the last 1 MiB is read,
+  `records` under-counts in long sessions (48 of 49 in the U7 interactive run).
+  After one very large turn the last record can fall outside the window, so
+  `none` means "no record in the window", not "no goal".
 - **Write:** `$.command.run({ command: 'goal', args })` (U3) uses the public
   `/goal` command. It sets the goal directly, with no approval dialog for
   Ralph to answer.
+
+Runs:
+
+```bash
+# -p (u8-headless)
+spike/m0/drive.sh /tmp/ralph-m0/u8p "/probe tools goal" wait:3 "/probe getgoal" wait:3 "/probe setgoal $C" wait:3 \
+  "/goal $C" wait:60 "/probe getgoal" wait:3 "/probe goalstatus" wait:3 "/goal clear" wait:5 "/probe goalstatus" wait:3
+# interactive, claude --plugin-dir spike/m0/probe-mod in tmux (u8-interactive-setgoal): /probe setgoal the file X.flag exists
+# interactive (u7-u8-interactive): /probe tools goal · /goal $C · /probe tools goal · /probe getgoal · /goal clear ·
+#   the two questions to the model · /probe tools · /probe goalstatus
+```
 
 **Recommendation:** do not depend on `GetGoal`/`SetGoal`. Use `/goal` through
 `$.command.run` to set and re-arm. Track goal state from Ralph's own
