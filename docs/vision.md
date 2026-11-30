@@ -57,14 +57,19 @@ user: /goal <condition>
 [Handoff Writer] $.model.fork(): "write the handoff" → .ralph/handoff.md
    │
    ▼
-[Rotator] trigger /clear (see M0 risk) → new session
+[Rotator] at turn.complete: run /compact ($.command.run) → session.compact
    │
    ▼
-[Rehydrator] on session.start after a clear: build the context packet from providers
+[Rehydrator] answers session.compact with [handoff + packet] built from providers
    │
    ▼
-re-submit `/goal <condition>` + packet → native /goal resumes in a small context
+same session, same native /goal, now in a small context (the goal survives compaction)
 ```
+
+This is compaction-as-rotation, H1 in [ADR 0003](adr/0003-rotation-strategy.md),
+confirmed by M0. The fallback (H3) clears the session with `/clear`, detects
+the new session by `classic.SessionStart` with `source: "clear"`, and re-arms
+with `/goal <condition>` plus the packet.
 
 ### The subtle requirement: evidence must be re-provable
 
@@ -82,11 +87,11 @@ Ralph must handle this deliberately:
 
 | Component | Event(s) | Responsibility |
 |---|---|---|
-| Goal Keeper | `prompt.submit` (watches for `/goal …`), `session.start` | Capture, store and restore the goal condition and its state (active, paused, met, cleared). |
-| Context Monitor | `turn.complete`, `turn.step` (usage) | Track context size and decide when to rotate: only at a clean turn boundary, never when `isAborted`, never mid-subagent. |
+| Goal Keeper | `command.run` on `goal` (`args` is the condition, or `clear`), `session.start` | Capture, store and restore the goal condition and its state (active, paused, met, cleared). `GetGoal`/`SetGoal` are not available (M0 U8): Ralph tracks the state itself. |
+| Context Monitor | `turn.complete` (`$.session.usage().context.tokens`, exact), `turn.step` (one request behind) | Track context size and decide when to rotate: only at a clean turn boundary, never when `isAborted`, never mid-subagent. |
 | Handoff Writer | called by the Monitor | Use `$.model.fork` to produce a structured handoff (template in §4.3); cheap because it is served from the prompt cache. |
-| Rotator | called by the Monitor | Clear the session and request re-arming. Several strategies, tried in order (see M0). |
-| Rehydrator | `session.start` / `classic.SessionStart` (source = clear) | Assemble the context packet from providers within a token budget; re-submit the goal. |
+| Rotator | called by the Monitor at `turn.complete` | Compact with Ralph's packet: `$.command.run({ command: 'compact' })` (both modes; `$.session.compact()` works only interactively). Fallback: `$.command.run({ command: 'clear' })` + re-arm (ADR 0003). |
+| Rehydrator | `session.compact` (answers `{ messages }`); fallback: `classic.SessionStart` (source = clear) | Assemble the context packet from providers within a token budget. On the fallback path, re-arm the goal with `$.command.run({ command: 'goal', args })`. |
 | Status UI | `ui.render`, `$.ui.status` | Status line: `ralph: goal active · ctx 212K/1M · rotation 3`. Optional pane with the handoff and event history. |
 | Commands | `command.run` | `/ralph status`, `/ralph rotate` (manual), `/ralph pause`, `/ralph resume`, `/ralph config`, `/ralph lint-goal`. |
 
@@ -157,7 +162,7 @@ Each milestone corresponds to a GitHub milestone. The bullets are seeds for issu
 
 ### M0 — Spike: confirm the platform unknowns (gate for everything else)
 
-These are unverified assumptions. Each gets an issue with a go/no-go result and a small reproduction mod.
+These were unverified assumptions, each with an issue and a go/no-go result. **Done:** results are in [`spike/m0/RESULTS.md`](../spike/m0/RESULTS.md) (Claude Code 2.1.332). In brief: U1 go (`command.run`/`prompt.submit` carry the condition); U2 go via `$.command.run`, while `$.prompt.submit` refuses `/` text; U3 go; U4 `session.end` (clear), then `classic.SessionStart` (source clear), and `$.state` does not survive; U5 go (exact); U6 about $0.11 per fork at 536K; U7 go (compaction-as-rotation keeps the goal); U8 no-go (`GetGoal`/`SetGoal` not registered); U9 `/compact` keeps the goal.
 
 - **U1:** Does `prompt.submit` fire for slash-command input such as `/goal …`, with the raw text available? If not, capture the goal another way: wrap it in a `/ralph goal …` command, or read the native goal state if any API exposes it.
 - **U2:** Can a mod trigger `/clear`, for example with `$.prompt.submit({ text: '/clear', asUser: true })` while the session is idle? *Caution:* an open Claude Code issue reports mid-turn commands being misclassified as prompt text, so only submit when idle.
@@ -165,15 +170,18 @@ These are unverified assumptions. Each gets an issue with a go/no-go result and 
 - **U4:** After `/clear`, does the mod's `session.start` fire with enough information to know it follows a clear? Does `classic.SessionStart` carry `source: "clear"`? Does module state survive, or must everything be read back from `.ralph/`?
 - **U5:** Which fields does `$.session.usage()` return, and are they reliable enough to use as the rotation trigger?
 - **U6:** What does `$.model.fork` cost in practice at 500K+ tokens of context?
+- **U7:** Can a plugin-triggered compaction that answers with Ralph's own packet act as the rotation, keeping the session and the goal?
+- **U8:** Can a mod read or set the native goal (`GetGoal`/`SetGoal`)?
+- **U9:** Do manual `/compact` and auto-compaction keep an active goal?
 
-**Fallback if U2 fails:** semi-automatic rotation. At the threshold, Ralph writes the handoff and asks, via `$.ui.ask`: "Context at 600K. Rotate now?" The user runs `/clear`, and Ralph re-arms automatically on the next session start (U3 and U4). This is still a large improvement over losing the goal.
+**Fallback if U2 fails:** semi-automatic rotation. At the threshold, Ralph writes the handoff and asks, via `$.ui.ask`: "Context at 600K. Rotate now?" The user runs `/clear`, and Ralph re-arms automatically on the next session start (U3 and U4). U2 passed, so this fallback is not needed.
 
-**Exit criterion:** a written decision record in `docs/adr/0001-rotation-strategy.md`.
+**Exit criterion:** a written decision record in [`docs/adr/0003-rotation-strategy.md`](adr/0003-rotation-strategy.md) (0001 and 0002 were taken by the multi-provider ADRs).
 
 ### M1 — Goal persistence
 
 - Capture the goal on submission; persist it to `.ralph/goal.json`, keyed by session.
-- Restore and re-arm the goal after `/clear` and `/compact` (manual ones count).
+- Restore and re-arm the goal after `/clear` (manual ones count). `/compact` keeps the native goal (M0 U9), so after a compaction Ralph only re-checks its own record.
 - `/ralph status`, `/ralph pause`, `/ralph resume`.
 - Reconcile with the native lifecycle: when the native goal is met or cleared by the user, Ralph marks it `met` or `cleared` and does **not** re-arm.
 
