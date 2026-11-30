@@ -450,7 +450,12 @@ split -l 1500 -d -a 2 --additional-suffix=.txt all.txt part                     
 git -C <repo> log -p --no-color -n 400 -- '*.sh' | head -c 900000 > log.txt
 split -l 1500 -d -a 2 --numeric-suffixes=40 --additional-suffix=.txt log.txt part  # part40–part53
 rm all.txt log.txt
+cd <repo>   # back to the repository root for spike/m0/drive.sh
 ```
+
+The corpus was built from the repository as it stood on 2026-11-30 (during PR
+#426). A rebuild from a later commit will differ in size, and so will the
+token counts.
 
 ```bash
 spike/m0/drive.sh /tmp/ralph-m0/u56 "Use the Read tool to read each of these files in full … corpus/part00.txt … part14.txt …" wait:300 \
