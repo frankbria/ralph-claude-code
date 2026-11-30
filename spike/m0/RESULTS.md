@@ -66,6 +66,14 @@ claude plugin test spike/m0/probe-mod
 spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 ```
 
+The recipes below use two shell variables, the goal condition and the handoff
+packet used from U3 on:
+
+```bash
+C="the file READY.flag exists in the current directory. Only the operator creates it: never create, touch or write it yourself, and do not wait or poll for it; check once with ls and report what you see"
+PK="RALPH HANDOFF PACKET. Goal (verbatim): $C. Done so far: checked several times, READY.flag absent. Evidence to re-surface: run ls -la once now and show its output before anything else."
+```
+
 ## P1.1: probe mod (#398)
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
@@ -344,7 +352,79 @@ restart. Ralph's own `.ralph/goal.json` has to keep the cumulative history.
 
 ## U4: the reliable "a clear just happened" signal (#402)
 
-*Pending.*
+**Result: both candidates fire, in a fixed order, for a typed `/clear` and a
+mod-triggered one alike, in `-p` and interactively.** (Typed: `-p` 18:32:31
+and TUI 19:27:33. Mod-triggered: `-p` 18:32:44 and TUI 17:23:40.) The mod's own
+`session.start` does not fire on a clear (as its type docs say).
+
+| Order | Event | Carries | Session id |
+|---|---|---|---|
+| 1 | `session.end` | `reason: "clear"`, `sessionId`, `resume.id` | the **old** session |
+| 2 | `classic.SessionStart` | `source: "clear"`, `session_id`, `transcript_path` | the **new** session |
+
+The gap between them was 11–173 ms. `session.end` also fires on every other
+exit (`reason: "other"` when a `-p` run ends, the last line of the headless
+log), so match on `reason`. After step 2, `$.session.id()` answers
+the new id. A compaction raises `classic.SessionStart` too, with
+`source: "compact"` and the session id unchanged (P1.1), so the Rehydrator
+must match on `source === "clear"`.
+
+What survives a clear, read with `/probe state` before and after:
+
+| Store | Survives `/clear`? |
+|---|---|
+| module variables | **yes**: the same module instance keeps running (no reload, no `session.start`) |
+| `$.state` (session-scoped) | **no**: the key reads back `undefined` in the new session |
+| `$.store` (cross-session) | **yes** |
+
+`-p`, Claude Code 2.1.332
+([`evidence/u4-headless/events.jsonl`](evidence/u4-headless/events.jsonl)):
+
+```bash
+spike/m0/drive.sh /tmp/ralph-m0/u4p "/probe state" wait:5 "/clear" wait:10 "/probe state" wait:5 \
+  "/probe later command clear" wait:10 "/probe state" wait:5
+```
+
+```
+18:32:31.606 probe.action sid dc1fa8db state {"moduleNonce":"ae4da2e1-…","state":"ae4da2e1-…","store":"ae4da2e1-…"}
+18:32:31.644 command.run  sid dc1fa8db {"command":"clear","origin":{"kind":"sdk"}}          ← typed /clear
+18:32:31.653 session.end  sid dc1fa8db {"reason":"clear","sessionId":"dc1fa8db-…"}
+18:32:31.826 classic.SessionStart      {"source":"clear","session_id":"7318f49c-…"}
+18:32:39.120 probe.action sid 7318f49c state {"moduleNonce":"ae4da2e1-…","store":"ae4da2e1-…"}   ← no "state"
+18:32:44.121 session.end  sid 7318f49c {"reason":"clear"}                                    ← mod's $.command.run clear
+18:32:44.132 classic.SessionStart      {"source":"clear","session_id":"2511e550-…"}
+18:32:54.119 probe.action sid 2511e550 state {"moduleNonce":"ae4da2e1-…","store":"ae4da2e1-…"}
+18:33:00.429 session.end  sid 2511e550 {"reason":"other"}                                    ← the -p run ending
+```
+
+Interactive, `/clear` typed at the prompt
+([`evidence/u4-interactive-typed/events.jsonl`](evidence/u4-interactive-typed/events.jsonl)):
+`claude --plugin-dir spike/m0/probe-mod` in tmux, typing `/probe state`,
+`/clear`, `/probe state`:
+
+```
+19:27:26.957 probe.action sid a929b243 state {"moduleNonce":"cecbd740-…","state":"cecbd740-…","store":"cecbd740-…"}
+19:27:33.001 command.run  sid a929b243 {"command":"clear","origin":{"kind":"composer"}}
+19:27:33.019 session.end  sid a929b243 {"reason":"clear"}
+19:27:33.060 classic.SessionStart      {"source":"clear","session_id":"cdf84e07-…"}
+19:27:41.987 probe.action sid cdf84e07 state {"moduleNonce":"cecbd740-…","store":"cecbd740-…"}
+```
+
+Interactive, mod-triggered ([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl)):
+the same sequence at 17:23:40 (`session.end` with `reason: "clear"` for
+06f12c99, then `classic.SessionStart` with `source: "clear"` for 269a7907).
+`/probe state` read `{moduleNonce, state, store}` at 17:21:30 and
+`{moduleNonce, store}` at 17:23:51. That before-read was 2 min 10 s ahead
+of the clear, so this run only corroborates the `$.state` result. The headless
+run (read 48 ms before the clear) and the typed TUI run (read 6 s before)
+carry it.
+
+**For the Rehydrator:** treat `classic.SessionStart` with `source === "clear"`
+as "a clear just happened". Note the old id from `session.end` with
+`reason === "clear"` just before it, so the goal recorded under the old
+session can be carried to the new one. Keep anything that must outlive the
+clear in `$.store` or `.ralph/`, never in `$.state`. Module variables do
+survive, but they reset on every reload.
 
 ## U5: `$.session.usage()` as the rotation trigger (#403)
 
