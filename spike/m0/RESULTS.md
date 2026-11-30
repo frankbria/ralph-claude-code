@@ -28,10 +28,26 @@ only be observed in an interactive TUI and not headless, the section says so.
   <action>` runs it on a timer after the command hook returns; `/probe arm
   inline|after|midturn <action> [arg]` runs it at the next main-thread
   `turn.complete` (awaited inside the hook, or on a timer after it) or at the
-  next `turn.step` (mid-turn). Actions: `usage`, `state`, `getgoal`,
-  `setgoal <condition>`, `fork <prompt>`, `compact [packet]` (the packet, if
-  given, is what the probe's `session.compact` hook answers with in place of
-  core's summary), `submit <text>`. Each logs a `probe.action` line.
+  next `turn.step` (mid-turn). Actions: `usage`, `state` (module variable,
+  `$.state`, `$.store`), `getgoal`, `setgoal <condition>`, `fork <prompt>`,
+  `compact [packet]` (`$.session.compact`; the packet, if given, is what the
+  probe's `session.compact` hook answers with in place of core's summary),
+  `compactcmd [packet]` (`/compact` through `$.command.run`, answered the same
+  way), `command <name> [args]` (`$.command.run`), `tools [filter]`
+  (`$.tool.list()` names), `goalstatus` (the last `goal_status` record of the
+  session transcript's last 1 MiB, see U8), `submit <text>`. Each logs a `probe.action`
+  line. `command`, `compact` and `compactcmd` are refused straight from the
+  `/probe` command hook (it holds the turn), so run them with `later` or `arm`
+  (tests: `compact straight from a command hook is refused by the engine`,
+  `command straight from a command hook is refused by the engine`).
+  `/probe command` runs any slash command with the person's authority and no
+  allowlist: acceptable in a scratch workdir, not a pattern for the shipped mod.
+- **Evidence files**: every `events.jsonl` was written by the probe as
+  committed in this folder. `screen*.txt` are tmux captures of the TUI,
+  `stream-system.jsonl` is filtered `claude -p` stream output, and
+  `transcript-*.jsonl` are `jq` extractions of the session transcript, where
+  a raw row `{"type":"attachment","attachment":{"type":"goal_status",…}}` is
+  re-keyed as `{"t":…,"goal":{…}}`; the U8 parser reads the raw shape.
 - **Evidence files are unredacted** apart from truncated free text: they
   carry local paths such as `transcript_path` under the tester's home folder.
 - **Headless multi-turn**: [`drive.sh`](drive.sh) feeds a list of messages
@@ -54,7 +70,7 @@ spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-7/7 against the engine's own test kit.
+13/13 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
@@ -107,7 +123,54 @@ Notes from building the probe, each confirmed in the test kit or a live run:
 
 ## U1: capture the goal condition from `/goal …` input (#399)
 
-*Pending.*
+**Result: go, in both modes.** Two events carry the raw condition, and no
+fallback (a `/ralph goal` wrapper or `GetGoal`) is needed to capture it.
+
+| Event | Field with the condition | Fires for |
+|---|---|---|
+| `command.run` | `command: "goal"`, `args: "<condition>"` | every `/goal` a person issues (set, and `/goal clear` with `args: "clear"`); fires first |
+| `prompt.submit` | `command: { name: "goal", args: "<condition>" }`, and `text: "/goal <condition>"` | setting a goal; not `/goal clear` |
+
+`origin.kind` says who issued it: `sdk` in a `-p` run, `composer` when typed in
+the TUI, and `{ kind: "plugin", name }` when a mod re-arms the goal (U3).
+When the probe re-armed the goal with `$.command.run({ command: "goal" })`
+from a timer, its own `command.run` hook did not log that run, but its
+`prompt.submit` hook did, with `origin.kind: "plugin"`
+([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl), 17:24:02). The Goal Keeper
+records the goals it re-arms itself, so it does not need to hear them.
+
+`-p` run (Claude Code 2.1.332;
+[`evidence/p1.1-single-run/events.jsonl`](evidence/p1.1-single-run/events.jsonl)):
+
+```bash
+claude -p "/goal the file done.txt in the current directory exists containing the word done" \
+  --plugin-dir spike/m0/probe-mod --permission-mode acceptEdits --output-format json
+```
+
+```
+{"event":"command.run","input":{"command":"goal","args":"the file done.txt in the current directory exists containing the word done","origin":{"kind":"sdk"},…}}
+{"event":"prompt.submit","input":{"text":"/goal the file done.txt in the current directory exists containing the word done","wait":false,"origin":{"kind":"sdk"},"command":{"name":"goal","args":"the file done.txt in the current directory exists containing the word done"}}}
+```
+
+Interactive run: `claude --plugin-dir spike/m0/probe-mod` in a tmux pane, with
+the goal typed at the prompt
+([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl)):
+
+```
+{"t":"…17:21:40.…","event":"command.run","input":{"command":"goal","args":"the file READY.flag exists in the current directory. Only the operator creates it: …","origin":{"kind":"composer"},"presentation":{"isFullscreen":true,"columns":160}}}
+{"t":"…17:21:40.…","event":"prompt.submit","input":{"text":"/goal the file READY.flag exists …","wait":false,"origin":{"kind":"composer"},"command":{"name":"goal","args":"the file READY.flag exists …"}}}
+```
+
+`/goal clear`, typed interactively, logs only `command.run` with `args: "clear"`
+([`evidence/u7-u8-interactive/events.jsonl`](evidence/u7-u8-interactive/events.jsonl), 17:31:57).
+
+**For the Goal Keeper:** hook `command.run` on `{ command: "goal" }` and treat
+`args` as the condition, except for `clear` (and any other subcommand the
+native `/goal` grows). The condition reaches the hook verbatim (conditions
+over 500 characters were not tried). That the engine delivers these fields
+rests on the two live runs above. The harness test `U1: /goal is captured
+with its condition, from the command and the prompt` covers only the probe's
+side: it logs both fields unchanged.
 
 ## U2: can a mod trigger `/clear` while idle? (#400)
 

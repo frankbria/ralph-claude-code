@@ -14,6 +14,7 @@ const probe = (args: string): CommandRunInput => ({
 
 // The engine beneath the probe: an in-memory file system and fixed session facts.
 function world(on: On, failWrites = 0) {
+  files.clear()
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(e.path) }))
   on('fs.read', (_, e) => ({ value: files.get(e.path) ?? '' }))
@@ -31,7 +32,13 @@ function world(on: On, failWrites = 0) {
   on('classic.PreCompact', () => ({}))
   on('classic.PostCompact', () => ({}))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('session.info', () => ({ value: { transcriptPath: TRANSCRIPT } }))
+  on('fs.stat', (_, e) => ({ value: { size: (files.get(e.path) ?? '').length, kind: 'file', mtimeMs: 0, isLink: false } }))
 }
+
+const TRANSCRIPT = '/t/session.jsonl'
+const goalRow = (attachment: Record<string, unknown>) =>
+  JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', condition: 'c', ...attachment } })
 
 const files = new Map<string, string>()
 
@@ -149,4 +156,90 @@ test('a /probe payload keeps its newlines', async ($, on) => {
 
   const action = events().find(e => e.event === 'probe.action') as { arg?: string }
   expect(action.arg).toBe('line one\n  line two')
+})
+
+test('an unknown arm mode arms nothing and keeps the pending experiment', async ($, on) => {
+  world(on)
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  await $.command.run(probe('arm inline usage'))
+  const refused = await $.command.run(probe('arm inlne usage'))
+  await $.turn.complete({ answer: 'a', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  expect(refused.text).toContain('nothing armed')
+  const ran = events().filter(e => e.event === 'probe.action') as { via?: string }[]
+  expect(ran.map(e => e.via)).toEqual(['armed:inline'])
+})
+
+test('U1: /goal is captured with its condition, from the command and the prompt', async ($, on) => {
+  world(on)
+  on('prompt.submit', () => ({ text: '' }))
+  on('command.run', () => ({ text: '' }))
+  const condition = 'all tests in test/auth pass'
+
+  await $.command.run({ ...probe(condition), command: 'goal' })
+  await $.prompt.submit({ text: `/goal ${condition}`, origin: { kind: 'composer' }, wait: false, command: { name: 'goal', args: condition } })
+
+  const [run, submit] = events() as { input?: { command?: unknown; args?: string; text?: string } }[]
+  expect(run?.input?.command).toBe('goal')
+  expect(run?.input?.args).toBe(condition)
+  expect(submit?.input?.command).toEqual({ name: 'goal', args: condition })
+  expect(submit?.input?.text).toBe(`/goal ${condition}`)
+})
+
+test('/probe command runs the named slash command with its args', async ($, on) => {
+  world(on)
+  const ran: string[] = []
+  on('command.run', (_, e) => (ran.push(`${e.command}|${e.args}`), { text: 'Goal set' }))
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  // Refused straight from the /probe command hook, so run it at turn.complete.
+  await $.command.run(probe('arm inline command goal all tests pass'))
+  await $.turn.complete({ answer: 'a', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  expect(ran).toContain('goal|all tests pass')
+})
+
+test('U8: goalstatus reads the last goal_status record of the transcript', async ($, on) => {
+  world(on)
+  const status = async (rows: string[]) => {
+    files.set(TRANSCRIPT, `${rows.join('\n')}\n`)
+    await $.command.run(probe('goalstatus'))
+    const action = events().find(e => e.event === 'probe.action') as { result?: { state?: string } }
+    return action.result?.state
+  }
+
+  expect(await status(['{"type":"user"}'])).toBe('none')
+  expect(await status([goalRow({ met: false, sentinel: true })])).toBe('active')
+  expect(await status([goalRow({ met: false, sentinel: true }), goalRow({ met: true, reason: 'ok' })])).toBe('met')
+  expect(await status([goalRow({ met: false, sentinel: true }), goalRow({ met: true, sentinel: true })])).toBe('cleared')
+})
+
+test('compactcmd answers the /compact it runs with the packet', async ($, on) => {
+  world(on)
+  let coreRan = false
+  on('session.compact', () => ((coreRan = true), compacted()))
+  // Core's /compact raises session.compact (trigger manual) under the command.
+  on('command.run', async (_, e) => {
+    if (e.command === 'compact') await $.session.compact({ trigger: 'manual', messages: [KEPT] })
+    return { text: '' }
+  })
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  await $.command.run(probe('arm inline compactcmd HANDOFF PACKET'))
+  await $.turn.complete({ answer: 'a', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  expect(coreRan).toBe(false)
+  expect(events().some(e => e.event === 'session.compact.packet')).toBe(true)
+})
+
+
+test('command straight from a command hook is refused by the engine', async ($, on) => {
+  world(on)
+  on('command.run', () => ({ text: '' }))
+
+  await $.command.run(probe('command goal x'))
+
+  const action = events().find(e => e.event === 'probe.action') as { result?: { rejected?: string } }
+  expect(action.result?.rejected).toContain('called from a command.run hook')
 })

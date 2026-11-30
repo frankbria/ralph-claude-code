@@ -56,6 +56,31 @@ async function usage($: $) {
   }
 }
 
+// U8 fallback for GetGoal: the native goal leaves `goal_status` attachments in
+// the session transcript (set: sentinel+unmet; verdict: met+reason; /goal
+// clear: sentinel+met). Reads the last 1 MiB only.
+// shortcut: private transcript format, undocumented; re-check on every upgrade.
+async function goalStatus($: $) {
+  const { transcriptPath } = await $.session.info()
+  const { size } = await $.fs.stat(transcriptPath)
+  const offset = Math.max(0, size - 2 ** 20)
+  const tail = await $.fs.read(transcriptPath, { offset, length: size - offset })
+  const records = tail
+    .split('\n')
+    .filter(line => line.includes('"goal_status"'))
+    .flatMap(line => {
+      try {
+        const row = JSON.parse(line) as { attachment?: { type?: string; met?: boolean; sentinel?: boolean; condition?: string; reason?: string } }
+        return row.attachment?.type === 'goal_status' ? [row.attachment] : []
+      } catch {
+        return [] // the first line of a ranged read can be cut
+      }
+    })
+  const last = records.at(-1)
+  const state = !last ? 'none' : !last.met ? 'active' : last.sentinel ? 'cleared' : 'met'
+  return { state, condition: last?.condition, lastReason: last?.reason, records: records.length }
+}
+
 // Each experiment logs its outcome as `probe.action`; errors are results here.
 async function act($: $, action: string, arg: string, via: string) {
   const started = Date.now()
@@ -88,6 +113,27 @@ async function act($: $, action: string, arg: string, via: string) {
           result = await $.session.compact({ instructions: 'M0 probe compaction' })
         } finally {
           // A refused or skipped call must not leave the packet to answer a later /compact.
+          packet = undefined
+        }
+        break
+      case 'command': {
+        // `/probe command clear`, `/probe command goal <condition>`.
+        const [command, args] = word(arg)
+        result = await $.command.run({ command, args })
+        break
+      }
+      case 'goalstatus':
+        result = await goalStatus($)
+        break
+      case 'tools':
+        result = (await $.tool.list()).map(t => t.name).filter(n => !arg || n.toLowerCase().includes(arg.toLowerCase()))
+        break
+      case 'compactcmd':
+        // Headless route: /compact as a command, answered by our session.compact hook.
+        packet = arg || undefined
+        try {
+          result = await $.command.run({ command: 'compact' })
+        } finally {
           packet = undefined
         }
         break
@@ -139,7 +185,7 @@ export const register: Register = on => {
       $.command.register({
         name: 'probe',
         description: 'M0 spike: run or arm a platform experiment',
-        argumentHint: '[later | arm inline|after|midturn] <usage|state|getgoal|setgoal|fork|compact|submit> [arg]',
+        argumentHint: '[later | arm inline|after|midturn] <usage|state|getgoal|setgoal|fork|compact|submit|command|tools|goalstatus|compactcmd> [arg]',
       }),
     )
     const version = await attempt('session.version', () => $.session.version())
@@ -153,7 +199,10 @@ export const register: Register = on => {
     if (first === 'arm') {
       const [mode, more] = word(rest)
       const [action, arg] = word(more)
-      armed = { mode: mode || 'after', action: action || 'usage', arg }
+      if (!['inline', 'after', 'midturn'].includes(mode)) {
+        return { text: `probe: unknown arm mode "${mode}" (inline|after|midturn); nothing armed` }
+      }
+      armed = { mode, action: action || 'usage', arg }
       await log($, 'probe.armed', { armed })
       return { text: `probe: armed ${action} (${mode})` }
     }
