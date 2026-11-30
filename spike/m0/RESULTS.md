@@ -70,7 +70,7 @@ spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-13/13 against the engine's own test kit.
+14/14 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
