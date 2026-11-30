@@ -150,6 +150,8 @@ async function act($: $, action: string, arg: string, via: string) {
   return result
 }
 
+const ACTIONS = ['usage', 'state', 'getgoal', 'setgoal', 'fork', 'compact', 'compactcmd', 'command', 'tools', 'goalstatus', 'submit']
+
 // The first word and the rest verbatim, so a payload keeps its newlines.
 export const word = (s: string): [string, string] => {
   const m = /^\s*(\S*)\s*([\s\S]*)$/.exec(s)
@@ -197,20 +199,25 @@ export const register: Register = on => {
     await log($, 'command.run', { input: e })
     const [first, rest] = word(e.args)
     if (first === 'arm') {
-      const [mode, more] = word(rest)
-      const [action, arg] = word(more)
+      const [rawMode, more] = word(rest)
+      const [rawAction, arg] = word(more)
+      const mode = rawMode || 'after'
+      const action = rawAction || 'usage'
       if (!['inline', 'after', 'midturn'].includes(mode)) {
         return { text: `probe: unknown arm mode "${mode}" (inline|after|midturn); nothing armed` }
       }
-      armed = { mode, action: action || 'usage', arg }
+      if (!ACTIONS.includes(action)) return { text: `probe: unknown action "${action}"; nothing armed` }
+      armed = { mode, action, arg }
       await log($, 'probe.armed', { armed })
       return { text: `probe: armed ${action} (${mode})` }
     }
     if (first === 'later') {
       // The engine refuses compact from a command.run hook ("it would compact
       // under the turn this hook is holding"), so run it once this hook is done.
-      const [action, arg] = word(rest)
-      $.clock.after(0, () => act($, action || 'usage', arg, 'command:later'))
+      const [rawAction, arg] = word(rest)
+      const action = rawAction || 'usage'
+      if (!ACTIONS.includes(action)) return { text: `probe: unknown action "${action}"; nothing scheduled` }
+      $.clock.after(0, () => act($, action, arg, 'command:later'))
       return { text: `probe: ${action} scheduled` }
     }
     const result = await act($, first, rest, 'command')

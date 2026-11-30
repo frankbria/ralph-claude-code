@@ -243,3 +243,13 @@ test('command straight from a command hook is refused by the engine', async ($, 
   const action = events().find(e => e.event === 'probe.action') as { result?: { rejected?: string } }
   expect(action.result?.rejected).toContain('called from a command.run hook')
 })
+
+test('arm checks the action up front and defaults a bare arm to after usage', async ($, on) => {
+  world(on)
+
+  const typo = await $.command.run(probe('arm inline usgae'))
+  const bare = await $.command.run(probe('arm'))
+
+  expect(typo.text).toContain('unknown action "usgae"')
+  expect(bare.text).toBe('probe: armed usage (after)')
+})
