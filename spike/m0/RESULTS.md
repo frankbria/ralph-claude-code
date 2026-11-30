@@ -272,21 +272,29 @@ goal in the new session, and the evaluator judges it as normal.
 
 There is no `GetGoal` to verify with (U8), so "started" is shown three ways:
 the command's own output (`Goal set: <condition>`), the TUI indicator
-`◎ /goal active`, and a new `goal_status` record in the new session's
-transcript (`sentinel: true`, `met: false`), followed by evaluator verdicts.
+`◎ /goal active` (watched live in the tmux pane; the committed
+`screen-after.txt` shows only the final `✔ Goal achieved` line), and a new
+`goal_status` record in the new session's transcript (`sentinel: true`,
+`met: false`), followed by evaluator verdicts.
 
 The goal condition used throughout: "the file READY.flag exists in the current
 directory. Only the operator creates it: never create, touch or write it
 yourself, and do not wait or poll for it; check once with ls and report what
-you see". The operator (the test script) creates the flag, so the model can't
-meet the goal by itself.
+you see". The operator creates the flag with `touch` from the test shell, so
+the model can't meet the goal by itself. (A `❯ ! touch READY.flag` line left
+in a screen capture is Claude Code's own prompt suggestion; it was never
+submitted.)
 
 `-p`, Claude Code 2.1.332
-([`evidence/u3-headless/`](evidence/u3-headless/)); the flag is created 120 s
-in, between the clear and the re-arm:
+([`evidence/u3-headless/`](evidence/u3-headless/)). The flag is created by a
+background `touch` started together with the driver, 120 s in (about
+17:27:45, between the 17:27:26 clear and the 17:27:56 re-arm; the time was
+not logged, and the listing's mtime has minute resolution only):
 
 ```bash
-spike/m0/drive.sh /tmp/ralph-m0/u3p "/goal $C" wait:100 "/probe later command clear" wait:30 \
+D=/tmp/ralph-m0/u3p
+(sleep 120; touch $D/READY.flag) &
+spike/m0/drive.sh $D "/goal $C" wait:100 "/probe later command clear" wait:30 \
   "/probe later command goal $C" wait:60
 ```
 
@@ -301,11 +309,13 @@ transcript goal_status:
 ```
 
 Interactive ([`evidence/u1-u4-interactive/`](evidence/u1-u4-interactive/)):
-the mod cleared the session at 17:23:40 (the `◎ /goal active` indicator
-disappeared) and re-armed at 17:24:02. The indicator came back as
-`◎ /goal active (59s)`, and the TUI attributed the re-armed goal to the new
-session alone: "✔ Goal achieved (1m · 1 turn · 1.3k tokens)" once the
-operator created the flag.
+the mod cleared the session at 17:23:40 (live: the `◎ /goal active` indicator
+disappeared) and re-armed at 17:24:02 (live: it came back as
+`◎ /goal active (59s)`). The operator ran `touch READY.flag` from the test
+shell at about 17:25:10. The TUI attributed the re-armed goal to the new session
+alone: "✔ Goal achieved (1m · 1 turn · 1.3k tokens)". The native count says
+1 turn, and the final `goal_status` record says `iterations: 1`, although the
+model ran two turns under the re-armed goal (17:24:10 unmet, 17:25:19 met).
 
 ```
 17:24:02 sid 269a7907 goal_status {"met":false,"sentinel":true}
@@ -317,8 +327,15 @@ re-armed `/goal` starts a turn of its own, and the verdict followed it 7 s
 later. Interactively, the model's first turn ended while a background shell
 it had started was still running. No verdict was recorded until that shell
 finished and the model reported the flag (17:25:19), and then the verdict was
-`met`. Whether a running background shell defers the verdict for a goal that
-was never re-armed was not isolated.
+`met`. The same session's pre-clear segment suggests this deferral is not
+caused by the re-arm: under the originally typed goal, the model started a
+background wait at 17:21:56, the turn ended unmet at 17:22:55, and no further
+verdict was recorded before the clear. It was not isolated beyond that.
+
+Harness tests for the mod side: `/probe command runs the named slash command
+with its args` (`command goal all tests pass`) and `command straight from a
+command hook is refused by the engine`. The engine side rests on the two live
+runs above.
 
 **For the Rehydrator:** re-arm with `$.command.run({ command: 'goal', args })`
 from a `turn.complete` hook or a timer, not from a `command.run` hook (refused,
