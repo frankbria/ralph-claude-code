@@ -91,7 +91,9 @@ goal, which a compatibility check at `session.start` can detect:
 3. Detect the clear by `session.end` (`reason: "clear"`, old id) followed by
    `classic.SessionStart` (`source: "clear"`, new id). The mod's
    `session.start` does not fire, and `$.state` is reset, so state lives in
-   `$.store` or `.ralph/`.
+   `$.store` or `.ralph/`. Drop the old id captured from `session.end` once the
+   matching `SessionStart` arrives, so a stale id can't be paired with a later
+   clear.
 4. Re-arm with `$.command.run({ command: 'goal', args: condition })` from a
    timer started after the clear (the tested path), not awaited inside the
    `classic.SessionStart` hook (untested; `$.command.run` is refused or blocks
