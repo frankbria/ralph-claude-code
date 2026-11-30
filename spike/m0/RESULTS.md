@@ -66,6 +66,14 @@ claude plugin test spike/m0/probe-mod
 spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 ```
 
+The recipes below use two shell variables, the goal condition and the handoff
+packet used from U3 on:
+
+```bash
+C="the file READY.flag exists in the current directory. Only the operator creates it: never create, touch or write it yourself, and do not wait or poll for it; check once with ls and report what you see"
+PK="RALPH HANDOFF PACKET. Goal (verbatim): $C. Done so far: checked several times, READY.flag absent. Evidence to re-surface: run ls -la once now and show its output before anything else."
+```
+
 ## P1.1: probe mod (#398)
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
