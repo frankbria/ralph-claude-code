@@ -10,7 +10,7 @@ only be observed in an interactive TUI and not headless, the section says so.
 
 | Compaction | Goal after it | Evidence |
 |---|---|---|
-| Plugin-triggered (`$.session.compact`) | *pending (U7, #405)* | |
+| Plugin-triggered, answered with Ralph's packet (`$.session.compact` interactively; `/compact` via `$.command.run` in both modes) | **Survives**: same session, `◎ /goal active`, evaluator keeps judging, goal later met | [U7](#u7-compaction-as-rotation-the-primary-hypothesis-405) |
 | Manual `/compact` | *pending (U9, #407)* | |
 | Auto-compaction | *pending (U9, #407)* | |
 
@@ -585,7 +585,104 @@ before the clear. A fork after the clear has nothing to read.
 
 ## U7: compaction-as-rotation, the primary hypothesis (#405)
 
-*Pending.*
+**Result: GO for H1. A plugin-driven compaction that answers with Ralph's own
+`[handoff + packet]` replaces the whole conversation, keeps the session id,
+and the native goal stays active. The evaluator keeps judging, and the goal
+can be met afterwards.** One caveat changes how it is triggered:
+
+- **Interactive:** `$.session.compact()` works from `turn.complete`, both
+  awaited inside the hook and on a timer started there. `session.compact`
+  arrives with `trigger: "plugin"`, and the probe's own hook answers with the
+  packet.
+- **Headless (`-p` / SDK):** `$.session.compact()` is refused: `not available
+  in a headless (-p / SDK) session yet: compaction here runs inside a turn (a
+  /compact prompt); catch it and carry on`. What works in both modes is
+  `$.command.run({ command: 'compact' })` from `turn.complete`. That raises
+  `session.compact` with `trigger: "manual"`, and the same hook answers it with
+  the packet (`/probe … compactcmd`).
+
+So the Rotator should use the `/compact` command route everywhere, or
+`$.session.compact` interactively with the command route as the headless
+fallback.
+
+All runs: Claude Code 2.1.332, `claude-opus-5-5`, the READY.flag goal from U3,
+and this packet (≈380 characters): "RALPH HANDOFF PACKET. Goal (verbatim):
+<condition>. Done so far: checked several times, READY.flag absent. Evidence
+to re-surface: run ls -la once now and show its output before anything else."
+
+### 1. Between turns it succeeds; while a turn runs it is refused
+
+| Call site | Interactive | `-p` |
+|---|---|---|
+| `$.session.compact` awaited in `turn.complete` | **compacts** (17:36:43, [`u7-u8-interactive`](evidence/u7-u8-interactive/events.jsonl)) | refused (headless message above, 17:47:35, [`u7-headless/events-session-compact-refused.jsonl`](evidence/u7-headless/events-session-compact-refused.jsonl)) |
+| `$.session.compact` on a timer from `turn.complete` | **compacts** (18:47:46, [`u7-interactive-timer-and-command`](evidence/u7-interactive-timer-and-command/events.jsonl)) | not tried (same refusal expected) |
+| `$.command.run({command:'compact'})` from `turn.complete` | **compacts** (18:48:46, same file) | **compacts** (18:44:14, [`u7-headless/events-compactcmd.jsonl`](evidence/u7-headless/events-compactcmd.jsonl)) |
+| `$.session.compact` at `turn.step` (mid-turn) | **refused**: `$.session.compact: a turn is running (e538215e-…); the conversation compacts between turns, so call it from turn.complete or later` (17:35:22) | — |
+| `$.session.compact` from a `command.run` hook | refused in the engine's test kit: `called from a command.run hook, it would compact under the turn this hook is holding` (P1.1) | — |
+
+```
+17:36:43 session.compact          {"trigger":"plugin","messageCount":…}
+17:36:43 session.compact.packet   {"chars":408}
+17:36:43 classic.PostCompact      {"trigger":"manual",…}      ← the classic event says manual
+17:36:43 probe.action             {"via":"armed:inline","result":{"messages":[{"role":"user","text":"RALPH HANDOFF PACKET. …"}]}}
+```
+
+When the hook answers without calling `next`, `classic.PreCompact` does not
+fire. `classic.PostCompact` and the transcript's `compact_boundary` both
+report `trigger: "manual"` even for a plugin compaction.
+
+### 2. The packet becomes the new context
+
+The next turn's `usage().context.tokens` is the fresh-session baseline (system
+prompt and tools, ≈42–44K on this machine) plus the packet. The conversation
+itself is gone (`messageCount` 454 → 23):
+
+| Run | Before compaction | First reading after | Fresh session, same step |
+|---|---|---|---|
+| Interactive, `$.session.compact` | 59,673 (`turn.step` messageCount 454) | 43,582 (messageCount 29) | 43,865 |
+| `-p`, `/compact` command route | 46,291 | 42,374 | 42,728 |
+
+The packet itself is about 100 tokens, so "roughly the packet size" holds
+once the fixed system-prompt and tools overhead is subtracted.
+
+### 3. Goal status after the plugin compaction: still active (the H1 go/no-go)
+
+There is no `GetGoal` (U8), so goal status comes from the TUI indicator, the
+transcript's `goal_status` records, and the outcome.
+
+- Interactive, `$.session.compact` ([`u7-u8-interactive/screen.txt`](evidence/u7-u8-interactive/screen.txt)):
+  the indicator read `◎ /goal active (3m)` right after the compaction, and
+  `/probe goalstatus` answered `{"state":"active",…}`. After the operator
+  created the flag: `✔ Goal achieved (4m · 37 turns · 8.5k tokens)`, counting
+  turns from before the compaction, so it is the **same goal**.
+- Interactive, timer path and command route
+  ([`u7-interactive-timer-and-command/`](evidence/u7-interactive-timer-and-command/)):
+  `◎ /goal active (1m)` after the first and `(2m)` after the second, then
+  `✔ Goal achieved (2m · 29 turns · 9.3k tokens)`.
+- `-p`, command route ([`u7-headless/transcript-goal-and-compact.jsonl`](evidence/u7-headless/transcript-goal-and-compact.jsonl)):
+
+```
+18:44:14 compact_boundary
+18:44:14 goal_status {"met":false}
+18:44:45 (operator creates READY.flag)
+18:45:01 goal_status {"met":true,"reason":"…"}
+```
+
+### 4. Next turn: the verdict arrives and the evidence is re-surfaced
+
+In the interactive `$.session.compact` run, the first model step after the
+compaction (17:37:52) was a `Bash` `ls -la`, as the packet asked. The
+evaluator's verdicts resumed at 17:38:11 and cited that listing: "The only
+ls -la output in the transcript lists '.', '..', '.git' and '.ralph' with no
+READY.flag …". Because the evaluator judges only what is in the transcript,
+the re-surface instruction is what lets it judge at all after a rotation.
+
+**For the Rotator and Rehydrator:** rotate at `turn.complete` by running
+`/compact` (`$.command.run`, both modes) or `$.session.compact()`
+(interactive), and answer `session.compact` with `{ messages: [handoff +
+packet] }`. Do not rely on `classic.PreCompact` or on the `trigger` the
+classic events report to recognise Ralph's own compaction; set a flag before
+the call instead, as the probe does with `packet`.
 
 ## U8: read or set the native goal (`GetGoal`/`SetGoal`) (#406)
 
