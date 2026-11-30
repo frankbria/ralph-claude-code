@@ -886,4 +886,26 @@ operator-created flag instead.
 
 ## Decisions for Frank
 
-*None yet.*
+The evidence was not mixed: H1 works in both modes and H3 is proven as a
+fallback, so ADR 0003 makes a recommendation. These points still need the
+owner:
+
+1. **Accept ADR 0003.** It is filed as *Proposed*: H1 (compaction-as-rotation
+   via the `/compact` command route) with H3 as the fallback, pinned to
+   Claude Code ≥ 2.1.332.
+2. **Check the vision corrections against the build plan §8.** #408 asks for
+   the §1, §3, §4.1 and §5 corrections "listed in the build plan §8". That plan
+   is not in this repository, so the corrections in `docs/vision.md` were
+   derived from these results instead. Please compare them with your §8 list.
+3. **Accept depending on undocumented behaviour.** H1 relies on compaction
+   keeping the native goal (observed on 2.1.332, not documented). The optional
+   goal-state cross-check relies on the private `goal_status` transcript
+   records. The ADR covers this with a version pin and re-running the drive
+   scripts on each upgrade. The alternative is to wait for documented goal
+   APIs (`GetGoal`/`SetGoal` are declared in the types but not registered).
+4. **Usage spent by the spike:** the probe runs used the logged-in claude.ai
+   subscription. The two large-context runs (U5, U6) reached about $19.5 and
+   $5.4 in the session's own cost estimate (list price, not billed). Every
+   other run stayed at or under $2.5 (the largest was the three-compaction
+   headless U9 run). No extra paid usage or credentials were
+   needed.
