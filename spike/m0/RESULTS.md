@@ -178,24 +178,34 @@ side: it logs both fields unchanged.
 
 - `$.prompt.submit({ text: '/clear', asUser: true })` never sends `/clear`,
   neither as a command nor as prompt text. The engine refuses any text that
-  begins with `/`, idle or from `turn.complete`, in `-p` and interactively:
-  `prompt.submit: submits a prompt to the model; a text beginning with / would
-  run a command as the user; run one with $.command.run({ command }) (host check)`.
-  This rules out the reported mid-turn misreading of a command as prompt text.
+  begins with `/`: `prompt.submit: submits a prompt to the model; a text
+  beginning with / would run a command as the user; run one with
+  $.command.run({ command }) (host check)`. Tried in `-p` idle (17:16:08), from
+  `turn.complete` (17:16:42) and mid-turn at `turn.step` (19:10:32), and
+  interactively idle (18:28:23). It was not tried interactively from
+  `turn.complete` or mid-turn. In every tried position the reported mid-turn
+  misreading of a command as prompt text cannot happen, because the text never
+  reaches the prompt
+  ([`u2-headless/events-prompt-submit-slash.jsonl`](evidence/u2-headless/events-prompt-submit-slash.jsonl),
+  [`events-prompt-submit-slash-midturn.jsonl`](evidence/u2-headless/events-prompt-submit-slash-midturn.jsonl),
+  [`u2-interactive/events.jsonl`](evidence/u2-interactive/events.jsonl)).
 - `$.command.run({ command: 'clear' })` runs the real `/clear` in every
   position tried, in both modes:
 
 | Called from | `-p` (stream-json) | Interactive (TUI) |
 |---|---|---|
-| idle: a timer after a `/probe` command (`/probe later command clear`) | clears | clears |
+| idle: a timer after a `/probe` command (`/probe later command clear`) | clears (17:18:16) | clears (17:23:40, [`u1-u4-interactive`](evidence/u1-u4-interactive/events.jsonl)) |
 | inside `turn.complete`, awaited (`/probe arm inline command clear`) | clears | clears |
 | a timer started in `turn.complete` (`/probe arm after command clear`) | clears | clears |
 | straight from a `command.run` hook | refused in the engine's test kit: "called from a command.run hook, it would wait on the turn this hook is holding" | not tried live |
 
-Each clear logs the same sequence: `command.run` (`command: "clear"`,
-`origin.kind: "plugin"`, when the probe's hook hears it), then `session.end`
-with `reason: "clear"`, then `classic.SessionStart` with `source: "clear"` and
-a new session id. The TUI shows `❯ /clear` and an empty conversation.
+Each clear ends with the same pair: `session.end` with `reason: "clear"`, then
+`classic.SessionStart` with `source: "clear"` and a new session id. A
+`command.run` for `clear` (`origin.kind: "plugin"`) comes first when the clear
+is run from `turn.complete` (inline or on a timer started there). The probe's
+hook does not log it when the clear is run on a timer started from its own
+`/probe` command hook (the `later` row). The TUI shows `❯ /clear` and an
+empty conversation.
 
 `-p`, Claude Code 2.1.332
 ([`evidence/u2-headless/events-command-run-clear.jsonl`](evidence/u2-headless/events-command-run-clear.jsonl)):
@@ -232,8 +242,22 @@ timer) or from `turn.complete`, it queues a turn of its own, which runs
 once the session is idle. It logs `prompt.submit` with `origin: { kind:
 "plugin", name: "ralph-probe", asUser: true }`, and the model answers
 ([`evidence/u2-headless/events-prompt-submit-text.jsonl`](evidence/u2-headless/events-prompt-submit-text.jsonl)).
-In the TUI the same prompt shows as "Prompt from the ralph-probe plugin". Only
-text starting with `/` is refused.
+In the TUI the same prompt was seen live as "› Prompt from the ralph-probe
+plugin" (18:28:30; not in the captured screen). Only text starting with `/` is
+refused.
+
+The other runs behind this section:
+
+```bash
+# $.prompt.submit('/clear') idle and from turn.complete (-p)
+spike/m0/drive.sh /tmp/ralph-m0/u2p "Reply with the single word: hi" wait:25 "/probe later submit /clear" wait:25 \
+  "/probe state" wait:5 "/probe arm inline submit /clear" wait:3 "Reply with the single word: hi2" wait:35 "/probe state" wait:5
+# $.prompt.submit('/clear') mid-turn (-p)
+spike/m0/drive.sh /tmp/ralph-m0/u2p4 "/probe arm midturn submit /clear" wait:2 "Reply with only the word: four" wait:25
+# plain-text $.prompt.submit idle and from turn.complete (-p)
+spike/m0/drive.sh /tmp/ralph-m0/u2p3 "Reply with only the word: hi" wait:20 "/probe later submit Reply with only the word: pong" wait:25 \
+  "/probe arm inline submit Reply with only the word: ping" wait:2 "Reply with only the word: three" wait:30
+```
 
 **For the Rotator:** clear with `$.command.run({ command: 'clear' })` from
 `turn.complete` (or a timer it starts), never from a `command.run` hook and
