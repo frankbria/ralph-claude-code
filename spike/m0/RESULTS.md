@@ -807,12 +807,41 @@ post-compaction session. Claude Code 2.1.332, `claude-opus-5-5`.
 | `-p` | boundary 18:54:59 (`trigger: manual`), goal re-recorded, flag 18:55:20, **`met: true` 18:55:56** ([`u9-headless/transcript-manual.jsonl`](evidence/u9-headless/transcript-manual.jsonl)) | two boundaries 19:00:49 and 19:01:08 (`trigger: auto`), goal re-recorded after each, flag 19:01:15, **`met: true` 19:03:06** ([`transcript-auto.jsonl`](evidence/u9-headless/transcript-auto.jsonl)) |
 | Interactive | `◎ /goal active (43s)` → `/compact` → "Compacted" → `◎ /goal active (1m)`; boundary 18:58:16, re-recorded, **`met: true` 18:58:52**, "✔ Goal achieved (1m · 10 turns · 4.1k tokens)" ([`u9-interactive-manual/`](evidence/u9-interactive-manual/)) | two auto compactions (77,302 → 47,131, then 94,730 → 17,557 tokens) with `◎ /goal active (2m)` throughout; verdicts resumed 17:42:32, then "✔ Goal achieved (2m · 19 turns · 8.9k tokens)" ([`u9-interactive-auto/`](evidence/u9-interactive-auto/)) |
 
-Headless manual run ([`evidence/u9-headless/`](evidence/u9-headless/)):
+Runs ([`evidence/u9-headless/`](evidence/u9-headless/); the operator's
+`touch` runs in the test shell, and its time is in `flag-time-*.txt`):
 
 ```bash
-spike/m0/drive.sh /tmp/ralph-m0/u9p2 "/goal $C" wait:60 "/compact" wait:60 "Check once more with ls." wait:50
-# the flag is created 20 s after session.compact.result is logged
+# -p manual: flag 20 s after the compaction result is logged
+D=/tmp/ralph-m0/u9p2
+( until grep -qs session.compact.result $D/.ralph/spike/events.jsonl; do sleep 2; done; sleep 20; touch $D/READY.flag ) &
+spike/m0/drive.sh $D "/goal $C" wait:60 "/compact" wait:60 "Check once more with ls." wait:50
+
+# -p auto: threshold lowered; flag 40 s after the first auto compaction is logged
+D=/tmp/ralph-m0/u9p3; cp part00.txt part01.txt $D/   # two ~80 KB slices of this repo's text
+( until grep -qs '"trigger":"auto"' $D/.ralph/spike/events.jsonl; do sleep 2; done; sleep 40; touch $D/READY.flag ) &
+CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 spike/m0/drive.sh $D "/goal $C" wait:60 \
+  "Use the Read tool to read part00.txt and part01.txt in full (one call each, do not summarize), then check once with ls." wait:150 \
+  "Check once more with ls." wait:50
+
+# -p, one session (events-all-three.jsonl): the goal survived the manual and both auto compactions
+# ($.session.compact itself was refused headless, see U7); the flag (sleep 420) landed after the last
+# check, so this run never reached met
+CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 spike/m0/drive.sh /tmp/ralph-m0/u9p "/goal $C" wait:60 "/compact" wait:60 \
+  "Check once more with ls." wait:50 "/probe arm inline compact $PK" wait:3 "Check once more with ls." wait:60 \
+  "Check once more with ls." wait:50 "Use the Read tool to read part00.txt and part01.txt …, then check once with ls." wait:130 \
+  "Check once more with ls." wait:50
+
+# interactive manual: claude --plugin-dir spike/m0/probe-mod in tmux; type /goal $C, then /compact,
+#   then (touch READY.flag) and "Check once more with ls."
+# interactive auto: the same, started as `env CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 claude --plugin-dir …`, and
+#   "Use the Read tool to read part00.txt and part01.txt in full …, then check once with ls." in place of /compact
 ```
+
+The `◎ /goal active` readings were watched live in the tmux pane; the
+committed `screen.txt` files keep the final screen ("Compacted", "✔ Goal
+achieved").
+
+Headless manual, from the transcript:
 
 ```
 18:54:28 goal_status {"met":false}
