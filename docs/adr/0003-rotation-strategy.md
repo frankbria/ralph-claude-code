@@ -40,13 +40,14 @@ The U7 go/no-go and U9 both say yes:
 - **The goal survives compaction**, plugin-triggered, manual and auto, in `-p`
   and in the TUI. The TUI kept `◎ /goal active`, the evaluator kept judging,
   and the goal was met afterwards, counting turns from before the compaction
-  ("✔ Goal achieved (4m · 37 turns …)"). After core compactions the engine
-  writes the goal back into the transcript
+  ("✔ Goal achieved (4m · 37 turns …)"). After core compactions (manual and
+  auto, U9) the engine also writes the goal back into the transcript
   ([U7](../../spike/m0/RESULTS.md#u7-compaction-as-rotation-the-primary-hypothesis-405),
   [U9](../../spike/m0/RESULTS.md#u9-does-compact-manual-and-auto-keep-an-active-goal-407)).
-- **Ralph's packet replaces the conversation.** The next turn's context is the
-  fresh-session baseline (system prompt, tools and injected context) plus the packet: 43,582
-  tokens against 43,865 for a fresh session, and `messageCount` went 454 → 23
+- **Ralph's packet replaces the conversation.** The next turn's context fell
+  to the same session's early-turn level (43,582 tokens, against 43,865 at the
+  same step before any work; that is not a separate fresh-session control),
+  and `messageCount` went 454 → 23
   ([U7 §2](../../spike/m0/RESULTS.md#2-the-packet-becomes-the-new-context)).
 - **The evaluator re-judges from re-surfaced evidence.** When the packet asked
   for it, the model's first step after the compaction re-ran the check, and
@@ -68,7 +69,12 @@ The command route works in both modes, so **use `$.command.run({ command:
 restriction. Ralph recognises its own compaction by a flag it sets before the
 call, not by `trigger` (the classic events report `manual` for both) and not
 by `classic.PreCompact` (it does not fire when the hook answers without
-`next`). Never compact mid-turn: the engine refuses (`a turn is running …`).
+`next`). Issue the compaction at `turn.complete`. Mid-turn,
+`$.session.compact()` is refused (`a turn is running …`). The command route
+issued from a timer that fires mid-turn is queued until the turn ends and then
+compacts between turns. **Awaiting `$.command.run` inside a turn hook
+(`turn.step`) deadlocks the turn**
+([U7 §1](../../spike/m0/RESULTS.md#1-between-turns-it-succeeds-while-a-turn-runs-it-is-refused)).
 
 ### H3 as the fallback
 
@@ -86,8 +92,10 @@ goal, which a compatibility check at `session.start` can detect:
    `classic.SessionStart` (`source: "clear"`, new id). The mod's
    `session.start` does not fire, and `$.state` is reset, so state lives in
    `$.store` or `.ralph/`.
-4. Re-arm with `$.command.run({ command: 'goal', args: condition })`, then
-   submit the packet with `$.prompt.submit`. The re-armed goal is a new native
+4. Re-arm with `$.command.run({ command: 'goal', args: condition })` from a
+   timer started after the clear (the tested path), not awaited inside the
+   `classic.SessionStart` hook (untested; `$.command.run` is refused or blocks
+   inside some hooks). Then submit the packet with `$.prompt.submit`. The re-armed goal is a new native
    goal: its clock and turn count restart.
 
 ### Why not H2 or H4
@@ -107,9 +115,12 @@ goal, which a compatibility check at `session.start` can detect:
   (the last request's total input). Mid-turn `turn.step` readings lag one
   request. `tokens` is absent right after a compaction
   ([U5](../../spike/m0/RESULTS.md#u5-sessionusage-as-the-rotation-trigger-403)).
-- **Handoff cost:** a fork reads the conversation from the prompt cache, about
-  $0.05 at 215K and $0.11 at 536K (estimate), in about 2 s (U6). Output length
-  of a real handoff was not measured.
+- **Handoff cost:** a fork reads the conversation from the prompt cache. A
+  realistic §4.3 handoff note (2,093 output tokens) at 213K cost about $0.085
+  and took **18 s**. One-line forks cost about $0.05 at 215K and $0.11 at
+  536K, in about 2 s (estimates, warm cache; U6). Output is about half the
+  cost and nearly all the latency, and a fork after the cache entry has lapsed
+  pays full input price. So fork right at `turn.complete`.
 - **Goal state:** `GetGoal`/`SetGoal` are declared in the types but not
   registered on 2.1.332
   ([U8](../../spike/m0/RESULTS.md#u8-read-or-set-the-native-goal-getgoalsetgoal-406)).
@@ -137,4 +148,5 @@ re-runs `claude plugin test` and the U7/U9 drive scripts before the pin moves.
 - Ralph depends on two behaviours that are observed but not documented: that
   compaction keeps the goal, and the `goal_status` transcript records. Both are
   covered by the probe's drive scripts, to be re-run on every upgrade.
-- Vision §1, §3, §4.1 and §5 are corrected in the same change as this ADR.
+- Vision §3, §4.1 and §5 are corrected in the same change as this ADR (§1 in
+  the U9 change, #407).

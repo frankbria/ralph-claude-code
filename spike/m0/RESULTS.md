@@ -31,9 +31,10 @@ in the TUI, and can be met after it. Only `/clear` ends it.
   `classic.SessionStart`, `classic.PreCompact`, `classic.PostCompact`.
 - **Experiments**: `/probe <action> [arg]` runs one now; `/probe later
   <action>` runs it on a timer after the command hook returns; `/probe arm
-  inline|after|midturn <action> [arg]` runs it at the next main-thread
-  `turn.complete` (awaited inside the hook, or on a timer after it) or at the
-  next `turn.step` (mid-turn). Actions: `usage`, `state` (module variable,
+  inline|after|midturn|midturn-timer <action> [arg]` runs it at the next
+  main-thread `turn.complete` (awaited inside the hook, or on a timer after
+  it), or at the next `turn.step` (mid-turn: awaited inside the hook, or on a
+  timer that fires while the turn runs). Actions: `usage`, `state` (module variable,
   `$.state`, `$.store`), `getgoal`, `setgoal <condition>`, `fork <prompt>`,
   `compact [packet]` (`$.session.compact`; the packet, if given, is what the
   probe's `session.compact` hook answers with in place of core's summary),
@@ -653,6 +654,8 @@ extracts.
 | `$.session.compact` on a timer from `turn.complete` | **compacts** (18:47:46, [`u7-interactive-timer-and-command`](evidence/u7-interactive-timer-and-command/events.jsonl)) | not tried (same refusal expected) |
 | `$.command.run({command:'compact'})` from `turn.complete` | **compacts** (18:48:46, same file) | **compacts** (18:44:14, [`u7-headless/events-compactcmd.jsonl`](evidence/u7-headless/events-compactcmd.jsonl)) |
 | `$.session.compact` at `turn.step` (mid-turn) | **refused**: `$.session.compact: a turn is running (e538215e-…); the conversation compacts between turns, so call it from turn.complete or later` (17:35:22) | — |
+| `$.command.run({command:'compact'})` awaited at `turn.step` (`arm midturn compactcmd`) | — | **deadlock**: the turn never got past step 0; killed after 3+ min ([`u7-midturn-command/events-awaited-deadlock.jsonl`](evidence/u7-midturn-command/events-awaited-deadlock.jsonl)) |
+| `$.command.run({command:'compact'})` from a timer that fires mid-turn (`arm midturn-timer compactcmd`) | — | **queued**: issued at step 0 (19:53:52.8), ran at 19:53:54.778 right after `turn.complete`, compacted between turns ([`events-timer-queued.jsonl`](evidence/u7-midturn-command/events-timer-queued.jsonl)) |
 | `$.session.compact` from a `command.run` hook | refused in the engine's test kit: `called from a command.run hook, it would compact under the turn this hook is holding` (P1.1) | — |
 
 ```
