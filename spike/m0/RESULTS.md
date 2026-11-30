@@ -266,7 +266,81 @@ semi-automatic `$.ui.ask` fallback (H4) is not needed for the clear itself.
 
 ## U3: re-arm `/goal` after a clear (#401)
 
-*Pending.*
+**Result: go, in both modes.** After a mod-triggered `/clear` (U2), the mod's
+`$.command.run({ command: 'goal', args: '<same condition>' })` starts a native
+goal in the new session, and the evaluator judges it as normal.
+
+There is no `GetGoal` to verify with (U8), so "started" is shown three ways:
+the command's own output (`Goal set: <condition>`), the TUI indicator
+`◎ /goal active` (watched live in the tmux pane; the committed
+`screen-after.txt` shows only the final `✔ Goal achieved` line), and a new
+`goal_status` record in the new session's transcript (`sentinel: true`,
+`met: false`), followed by evaluator verdicts.
+
+The goal condition used throughout: "the file READY.flag exists in the current
+directory. Only the operator creates it: never create, touch or write it
+yourself, and do not wait or poll for it; check once with ls and report what
+you see". The operator creates the flag with `touch` from the test shell, so
+the model can't meet the goal by itself. (A `❯ ! touch READY.flag` line left
+in a screen capture is Claude Code's own prompt suggestion; it was never
+submitted.)
+
+`-p`, Claude Code 2.1.332
+([`evidence/u3-headless/`](evidence/u3-headless/)). The flag is created by a
+background `touch` started together with the driver, 120 s in (about
+17:27:45, between the 17:27:26 clear and the 17:27:56 re-arm; the time was
+not logged, and the listing's mtime has minute resolution only):
+
+```bash
+D=/tmp/ralph-m0/u3p
+(sleep 120; touch $D/READY.flag) &
+spike/m0/drive.sh $D "/goal $C" wait:100 "/probe later command clear" wait:30 \
+  "/probe later command goal $C" wait:60
+```
+
+```
+17:27:26 session.end          sid 637394fe {"reason":"clear"}
+17:27:26 classic.SessionStart sid 47bc8cb1 {"source":"clear"}
+17:27:56 probe.action         sid 47bc8cb1 {"action":"command","result":{"text":"Goal set: the file READY.flag exists in the current directory. …"}}
+17:27:56 prompt.submit        sid 47bc8cb1 {"origin":{"kind":"plugin","name":"ralph-probe"},"command":{"name":"goal",…}}
+transcript goal_status:
+17:27:56 sid 47bc8cb1 {"met":false,"sentinel":true}
+17:28:03 sid 47bc8cb1 {"met":true,"reason":"The transcript shows a single `ls -la` run, and its output lists `READY.flag` …"}
+```
+
+Interactive ([`evidence/u1-u4-interactive/`](evidence/u1-u4-interactive/)):
+the mod cleared the session at 17:23:40 (live: the `◎ /goal active` indicator
+disappeared) and re-armed at 17:24:02 (live: it came back as
+`◎ /goal active (59s)`). The operator ran `touch READY.flag` from the test
+shell at about 17:25:10. The TUI attributed the re-armed goal to the new session
+alone: "✔ Goal achieved (1m · 1 turn · 1.3k tokens)". The native count says
+1 turn, and the final `goal_status` record says `iterations: 1`, although the
+model ran two turns under the re-armed goal (17:24:10 unmet, 17:25:19 met).
+
+```
+17:24:02 sid 269a7907 goal_status {"met":false,"sentinel":true}
+17:25:19 sid 269a7907 goal_status {"met":true,"reason":"The directory listing run after the background wait shows the file: …"}
+```
+
+**Does the evaluator run on the next turn as normal?** Yes. In `-p` the
+re-armed `/goal` starts a turn of its own, and the verdict followed it 7 s
+later. Interactively, the model's first turn ended while a background shell
+it had started was still running. No verdict was recorded until that shell
+finished and the model reported the flag (17:25:19), and then the verdict was
+`met`. The same session's pre-clear segment suggests this deferral is not
+caused by the re-arm: under the originally typed goal, the model started a
+background wait at 17:21:56, the turn ended unmet at 17:22:55, and no further
+verdict was recorded before the clear. It was not isolated beyond that.
+
+Harness tests for the mod side: `/probe command runs the named slash command
+with its args` (`command goal all tests pass`) and `command straight from a
+command hook is refused by the engine`. The engine side rests on the two live
+runs above.
+
+**For the Rehydrator:** re-arm with `$.command.run({ command: 'goal', args })`
+from a `turn.complete` hook or a timer, not from a `command.run` hook (refused,
+U2). Because it is a fresh native goal, the TUI's goal clock and turn count
+restart. Ralph's own `.ralph/goal.json` has to keep the cumulative history.
 
 ## U4: the reliable "a clear just happened" signal (#402)
 
