@@ -428,7 +428,69 @@ survive, but they reset on every reload.
 
 ## U5: `$.session.usage()` as the rotation trigger (#403)
 
-*Pending.*
+**Result: go. `$.session.usage().context` is exact, and it is the right
+trigger.** It returns `{ tokens, window, percent }` (`window: 1000000` for
+`claude-opus-5-5`; `percent` is a rounded integer). `tokens` equals the total
+input (`input + cache_read + cache_creation`) of the main thread's most recent
+model request, to the token. It is a reading of the last request, not a
+prediction of the next one.
+
+Run: one `-p` session (Claude Code 2.1.332) that read about 2.7 MB of this
+repository's text past 500K tokens, then `/compact`, then `/clear`
+([`evidence/u5-u6-large-context/events.jsonl`](evidence/u5-u6-large-context/events.jsonl)):
+
+```bash
+spike/m0/drive.sh /tmp/ralph-m0/u56 "Use the Read tool to read each of these files in full … corpus/part00.txt … part14.txt …" wait:300 \
+  "/probe usage" wait:5 "/probe fork …" wait:90 "Use the Read tool to read … part15 … part53 …" wait:900 \
+  "/probe usage" wait:5 "/probe fork …" wait:150 "/compact" wait:240 "/probe usage" wait:5 \
+  "Reply with only the word: ok" wait:40 "/probe usage" wait:5 "/probe later command clear" wait:15 "/probe fork …" wait:30
+```
+
+**Per turn** (`turn.complete`; the full list is in the evidence file):
+
+| Time | `context.tokens` | `percent` | `cost.usd` (estimate) |
+|---|---|---|---|
+| 17:30:32, end of the first read turn | 512,292 | 51 | 4.34 |
+| 17:37:56, end of the second read turn | 563,581 | 56 | 16.43 |
+| 17:58:14, first turn after `/compact` | 43,998 | 4 | 19.54 |
+
+**`turn.step` gives usable mid-turn readings, one request behind.** The
+reading at step *i* equals the total input of request *i − 1*, exactly:
+
+```
+step  turn.step usage().context.tokens   request total input (turn.step result)
+0     –  (no request yet this session)   42,166
+1     42,166                             65,728
+2     65,728                             109,251
+3     109,251                            188,452
+…
+7     471,464                            512,292
+```
+
+So a mod can see a turn grow from 42K to 512K inside one turn. Rotation
+itself has to wait for `turn.complete` (`$.session.compact` refuses while a
+turn runs; U7).
+
+**Deviation checks (> 10% flagged):**
+
+| Compared with | Value | Deviation | Flag |
+|---|---|---|---|
+| The fork's own request at 512K: `cache_read + input + creation` = 512,290 + 34 + 3 | 512,327 | +35 tokens (the fork prompt) | — |
+| The first request after `/compact`: 14,107 + 29,889 + 2 | 43,998 | 0 | — |
+| `/compact`'s own figure, `tokensAfter` | 17,648 | the next reading is **+149%** | **FLAG**: `tokensAfter` counts the kept messages only, not the ~26K of system prompt and tools |
+| `/compact`'s `tokensBefore` | 563,775 vs 563,581 | +0.03% | — |
+| The transcript file (`…/3730bb60-….jsonl`) | 8,837,630 bytes, ≈ 15.7 bytes per context token | not comparable | **FLAG**: the transcript also stores request blobs and tool output, so its size is no proxy for context |
+
+**Gaps:** right after any compaction, `context.tokens` is absent (only
+`window` comes back) until the next model request: `/probe usage` at 17:58:08
+returned `{"window":1000000}`. A trigger must treat a missing `tokens` as
+"unknown", not 0. Auto-compaction fired mid-turn here at 969,572 tokens (97%
+of the window, 17:37:11), and the turn went on.
+
+**For the Context Monitor:** read `$.session.usage().context.tokens` at
+`turn.complete` and compare it with the threshold. Use the `turn.step`
+readings only to watch growth, and the `session.measure` event if a push is
+preferred to polling (not exercised here).
 
 ## U6: what `$.model.fork` costs at large context (#404)
 
