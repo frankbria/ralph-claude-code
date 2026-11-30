@@ -345,7 +345,8 @@ restart. Ralph's own `.ralph/goal.json` has to keep the cumulative history.
 ## U4: the reliable "a clear just happened" signal (#402)
 
 **Result: both candidates fire, in a fixed order, for a typed `/clear` and a
-mod-triggered one alike, in `-p` and interactively.** The mod's own
+mod-triggered one alike, in `-p` and interactively.** (Typed: `-p` 18:32:31
+and TUI 19:27:33. Mod-triggered: `-p` 18:32:44 and TUI 17:23:40.) The mod's own
 `session.start` does not fire on a clear (as its type docs say).
 
 | Order | Event | Carries | Session id |
@@ -353,7 +354,9 @@ mod-triggered one alike, in `-p` and interactively.** The mod's own
 | 1 | `session.end` | `reason: "clear"`, `sessionId`, `resume.id` | the **old** session |
 | 2 | `classic.SessionStart` | `source: "clear"`, `session_id`, `transcript_path` | the **new** session |
 
-The gap between them was 11–173 ms. After step 2, `$.session.id()` answers
+The gap between them was 11–173 ms. `session.end` also fires on every other
+exit (`reason: "other"` when a `-p` run ends, the last line of the headless
+log), so match on `reason`. After step 2, `$.session.id()` answers
 the new id. A compaction raises `classic.SessionStart` too, with
 `source: "compact"` and the session id unchanged (P1.1), so the Rehydrator
 must match on `source === "clear"`.
@@ -383,13 +386,30 @@ spike/m0/drive.sh /tmp/ralph-m0/u4p "/probe state" wait:5 "/clear" wait:10 "/pro
 18:32:44.121 session.end  sid 7318f49c {"reason":"clear"}                                    ← mod's $.command.run clear
 18:32:44.132 classic.SessionStart      {"source":"clear","session_id":"2511e550-…"}
 18:32:54.119 probe.action sid 2511e550 state {"moduleNonce":"ae4da2e1-…","store":"ae4da2e1-…"}
+18:33:00.429 session.end  sid 2511e550 {"reason":"other"}                                    ← the -p run ending
 ```
 
-Interactive ([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl)):
+Interactive, `/clear` typed at the prompt
+([`evidence/u4-interactive-typed/events.jsonl`](evidence/u4-interactive-typed/events.jsonl)):
+`claude --plugin-dir spike/m0/probe-mod` in tmux, typing `/probe state`,
+`/clear`, `/probe state`:
+
+```
+19:27:26.957 probe.action sid a929b243 state {"moduleNonce":"cecbd740-…","state":"cecbd740-…","store":"cecbd740-…"}
+19:27:33.001 command.run  sid a929b243 {"command":"clear","origin":{"kind":"composer"}}
+19:27:33.019 session.end  sid a929b243 {"reason":"clear"}
+19:27:33.060 classic.SessionStart      {"source":"clear","session_id":"cdf84e07-…"}
+19:27:41.987 probe.action sid cdf84e07 state {"moduleNonce":"cecbd740-…","store":"cecbd740-…"}
+```
+
+Interactive, mod-triggered ([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl)):
 the same sequence at 17:23:40 (`session.end` with `reason: "clear"` for
 06f12c99, then `classic.SessionStart` with `source: "clear"` for 269a7907).
 `/probe state` read `{moduleNonce, state, store}` at 17:21:30 and
-`{moduleNonce, store}` at 17:23:51.
+`{moduleNonce, store}` at 17:23:51. That before-read was 2 min 10 s ahead
+of the clear, so this run only corroborates the `$.state` result. The headless
+run (read 48 ms before the clear) and the typed TUI run (read 6 s before)
+carry it.
 
 **For the Rehydrator:** treat `classic.SessionStart` with `source === "clear"`
 as "a clear just happened". Note the old id from `session.end` with
