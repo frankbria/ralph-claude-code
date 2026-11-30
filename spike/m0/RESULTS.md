@@ -610,6 +610,32 @@ and this packet (≈380 characters): "RALPH HANDOFF PACKET. Goal (verbatim):
 <condition>. Done so far: checked several times, READY.flag absent. Evidence
 to re-surface: run ls -la once now and show its output before anything else."
 
+Runs (`$C` is the condition, `$PK` the packet; the operator's `touch` runs in
+the test shell):
+
+```bash
+# -p, /compact command route, goal met afterwards (u7-headless/events-compactcmd.jsonl);
+# the flag is touched 30 s after session.compact.packet is logged (18:44:45)
+D=/tmp/ralph-m0/u7p2
+( until grep -qs session.compact.packet $D/.ralph/spike/events.jsonl; do sleep 2; done; sleep 30; touch $D/READY.flag ) &
+spike/m0/drive.sh $D "/goal $C" wait:60 "/probe usage" wait:3 "/probe arm inline compactcmd $PK" wait:3 \
+  "Check once more with ls." wait:60 "/probe usage" wait:3 "Check once more with ls." wait:50 "/probe usage" wait:3
+# -p, $.session.compact refused (u7-headless/events-session-compact-refused.jsonl; also the U9 manual/auto run)
+CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 spike/m0/drive.sh /tmp/ralph-m0/u9p "/goal $C" wait:60 "/compact" wait:60 \
+  "Check once more with ls." wait:50 "/probe arm inline compact $PK" wait:3 "Check once more with ls." wait:60 …
+# interactive: `claude --plugin-dir spike/m0/probe-mod` in tmux, typing in order:
+#   /goal $C · /probe arm midturn compact MIDTURN PACKET · Check once more with ls. ·
+#   /probe arm inline compact $PK · Check once more with ls. · Continue. · (touch READY.flag) · Check once more with ls.
+#   (u7-u8-interactive); and /goal $C · /probe arm after compact TIMER $PK · Check once more with ls. ·
+#   /probe arm inline compactcmd CMD $PK · Check once more with ls. · (touch READY.flag) · Check once more with ls.
+#   (u7-interactive-timer-and-command)
+```
+
+The `◎ /goal active` readings quoted below were watched live in the tmux
+pane, and each run's committed `screen.txt` keeps the final screen. Every
+timestamp and verdict comes from the committed event logs and transcript
+extracts.
+
 ### 1. Between turns it succeeds; while a turn runs it is refused
 
 | Call site | Interactive | `-p` |
