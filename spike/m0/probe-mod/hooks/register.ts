@@ -104,7 +104,9 @@ async function act($: $, action: string, arg: string, via: string) {
       case 'fork': {
         const before = await usage($)
         const r = await $.model.fork({ prompt: arg || 'Reply with the single word: ok' })
-        result = { before, fork: r.isAnswered ? { ...r, text: clip(r.text) } : r }
+        // U6: the session's cost estimate counts an answered fork, so the delta is its cost.
+        const after = await usage($)
+        result = { before, after, fork: r.isAnswered ? { ...r, text: clip(r.text) } : r }
         break
       }
       case 'compact':

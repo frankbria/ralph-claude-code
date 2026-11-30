@@ -78,7 +78,7 @@ PK="RALPH HANDOFF PACKET. Goal (verbatim): $C. Done so far: checked several time
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-14/14 against the engine's own test kit.
+16/16 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
@@ -450,7 +450,12 @@ split -l 1500 -d -a 2 --additional-suffix=.txt all.txt part                     
 git -C <repo> log -p --no-color -n 400 -- '*.sh' | head -c 900000 > log.txt
 split -l 1500 -d -a 2 --numeric-suffixes=40 --additional-suffix=.txt log.txt part  # part40–part53
 rm all.txt log.txt
+cd <repo>   # back to the repository root for spike/m0/drive.sh
 ```
+
+The corpus was built from the repository as it stood on 2026-11-30 (during PR
+#426). A rebuild from a later commit will differ in size, and so will the
+token counts.
 
 ```bash
 spike/m0/drive.sh /tmp/ralph-m0/u56 "Use the Read tool to read each of these files in full … corpus/part00.txt … part14.txt …" wait:300 \
@@ -511,7 +516,72 @@ preferred to polling (not exercised here).
 
 ## U6: what `$.model.fork` costs at large context (#404)
 
-*Pending.*
+**Result: cheap while the prompt cache is warm. A fork reads the whole
+conversation from the cache. A one-line answer cost about $0.05 at 215K and
+$0.11 at 536K, in about 2 s; a realistic handoff note (2,093 output tokens)
+cost about $0.085 at 213K and took 18 s.** Right after a `/clear` the fork
+returns `nothing-to-fork`, so the handoff must be written before rotating.
+
+Run: `-p`, Claude Code 2.1.332, `claude-opus-5-5` at the session's `medium`
+effort. The fork prompt was "Answer immediately without thinking, in one
+sentence: what kind of project do these files come from?". Cost is the delta
+of `$.session.usage().cost.usd` across the fork call: a client-side estimate
+at list price, not a billed figure
+([`evidence/u6-fork-cost/events.jsonl`](evidence/u6-fork-cost/events.jsonl)):
+
+```bash
+# As run, the first prompt named corpus/part0.txt … part5.txt (a `seq -w 0 5` slip; the corpus starts at
+# part00.txt). The model read part00–part05 instead, part00 in two Read calls, which it noted in its answer.
+spike/m0/drive.sh /tmp/ralph-m0/u6 "Use the Read tool to read … corpus/part0.txt … part5.txt …" wait:120 \
+  "/probe usage" wait:5 "/probe fork $FQ" wait:40 "Use the Read tool to read … part06.txt … part16.txt …" wait:180 \
+  "/probe usage" wait:5 "/probe fork $FQ" wait:40 "/probe later command clear" wait:10 "/probe fork $FQ" wait:15
+```
+
+| Context at fork | Cost (estimate) | Latency | `cache_read_input_tokens` | `cache_creation` | `input` | `output` |
+|---|---|---|---|---|---|---|
+| 214,691 | **$0.0456** | 2,127 ms | 214,689 | 156 | 34 | 85 |
+| 536,377 | **$0.1092** | 1,682 ms | 536,375 | 19 | 34 | 85 |
+| after `/clear` | $0 | 1 ms | — | — | — | — |
+| 212,669, **handoff note** | **$0.0849** | 17,989 ms | 212,667 | 3 | 130 | 2,093 |
+
+```
+18:37:21 probe.action fork {"ms":2127,"before":{"context":{"tokens":214691,…},"cost":{"usd":1.8263006}},"after":{…"cost":{"usd":1.8718544}},"fork":{"isAnswered":true,"usage":{"input_tokens":34,"output_tokens":85,"cache_read_input_tokens":214689,"cache_creation_input_tokens":156},"effort":"medium"}}
+18:41:01 probe.action fork {"ms":1682,"before":{"context":{"tokens":536377,…},"cost":{"usd":5.2897478}},"after":{…"cost":{"usd":5.3989538}},"fork":{"isAnswered":true,"usage":{"input_tokens":34,"output_tokens":85,"cache_read_input_tokens":536375,"cache_creation_input_tokens":19},"effort":"medium"}}
+18:41:39 session.end {"reason":"clear"} → classic.SessionStart {"source":"clear"}
+18:41:48 probe.action fork {"ms":1,"fork":{"isAnswered":false,"reason":"nothing-to-fork"}}
+```
+
+The large-context run (U5) gave the same picture at 512K and 564K: 1.9 s and
+2.6 s, with 512,290 and 563,579 tokens read from cache (cost not isolated
+there). The cost grows linearly with context: about $0.20 per million cached
+tokens, from the two one-line points above. So with a warm cache, the
+cache-read part of one handoff at a 600K threshold is about $0.12, plus about
+$0.04 of output for a 2K-token note, against the $4.34–$5.29 (estimate) these
+runs spent to first reach 500K+.
+
+**A realistic handoff** ([`evidence/u6-handoff-fork/events.jsonl`](evidence/u6-handoff-fork/events.jsonl)):
+same setup at 212,669 tokens, with the fork prompt "Write a handoff note for a
+fresh session continuing this work, using exactly these headings: 1. Goal
+(verbatim) 2. Done so far 3. Evidence to re-surface (commands) 4. In flight 5.
+Next steps (max five) 6. Dead ends 7. Pointers (key files). Be concrete …
+about 600 words." It produced 2,093 output tokens in 18.0 s for $0.0849, about
+twice the one-line fork's cost at the same context. Output was about half of
+the cost and nearly all of the latency.
+
+**Caveats:** every fork here ran 1–3 minutes after the main thread's last
+request, while that request's cache entry was alive. The `$.model.fork` docs
+say the prefix is "billed afresh once the entry lapsed", after `/model`, and
+in some cloud sessions. A fork made long after the last turn (from a timer, or
+after slow side work) pays full input price on the whole context, many times
+the figures above. That case was not measured. Fork right at `turn.complete`.
+A fork at an effort other than the session's own can also write the whole
+conversation to the cache again (same docs). All forks here used the
+session's effort, which is why `cache_creation` stayed under 200 tokens.
+Harness tests: `U6: fork logs usage before and after the call, so its cost is
+the delta`, and `U6: an unanswered fork is logged with its reason`.
+
+**For the Handoff Writer:** fork with no `effort` (or the session's own),
+before the clear. A fork after the clear has nothing to read.
 
 ## U7: compaction-as-rotation, the primary hypothesis (#405)
 
