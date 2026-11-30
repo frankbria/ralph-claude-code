@@ -1,0 +1,142 @@
+# M0 platform spike: results
+
+The evidence behind the M0 go/no-go questions for the Ralph `/goal` companion
+mod ([vision](../../docs/vision.md) §5 M0, announcement #367). Each U-item
+below records the Claude Code version, the exact command, and raw event-log
+excerpts. Full logs are under [`evidence/`](evidence/). Where something can
+only be observed in an interactive TUI and not headless, the section says so.
+
+## The key question: does an active `/goal` survive compaction?
+
+| Compaction | Goal after it | Evidence |
+|---|---|---|
+| Plugin-triggered (`$.session.compact`) | *pending (U7, #405)* | |
+| Manual `/compact` | *pending (U9, #407)* | |
+| Auto-compaction | *pending (U9, #407)* | |
+
+## Environment and method
+
+- **Claude Code**: 2.1.332 (`claude --version`), built 2026-11-24, model
+  `claude-opus-5-5` (session default), Linux (WSL2), claude.ai login.
+- **Instrument**: the probe mod in [`probe-mod/`](probe-mod/) (P1.1, #398).
+  It appends one JSON line per event to `.ralph/spike/events.jsonl` in the
+  session's working directory: `prompt.submit`, `command.run`, `turn.step`
+  (input and result), `turn.complete` (with `$.session.usage()`),
+  `session.start`, `session.end`, `session.compact` (input and result),
+  `classic.SessionStart`, `classic.PreCompact`, `classic.PostCompact`.
+- **Experiments**: `/probe <action> [arg]` runs one now; `/probe later
+  <action>` runs it on a timer after the command hook returns; `/probe arm
+  inline|after|midturn <action> [arg]` runs it at the next main-thread
+  `turn.complete` (awaited inside the hook, or on a timer after it) or at the
+  next `turn.step` (mid-turn). Actions: `usage`, `state`, `getgoal`,
+  `setgoal <condition>`, `fork <prompt>`, `compact [packet]` (the packet, if
+  given, is what the probe's `session.compact` hook answers with in place of
+  core's summary), `submit <text>`. Each logs a `probe.action` line.
+- **Headless multi-turn**: [`drive.sh`](drive.sh) feeds a list of messages
+  to one `claude -p --input-format stream-json` session, with `wait:<s>`
+  steps between them, so slash commands and several turns run in one
+  session without a TUI.
+- The user-level plugins installed on the test machine (for example
+  `quartermaster`) also load in these sessions; they appear in stream output
+  but do not hook any event the probe measures.
+
+Re-run any experiment from the repository root:
+
+```bash
+claude plugin validate spike/m0/probe-mod
+claude plugin test spike/m0/probe-mod
+spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe getgoal" wait:10
+```
+
+## P1.1: probe mod (#398)
+
+**Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
+only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
+4/4 against the engine's own test kit.
+
+Single headless run, the acceptance command:
+
+```bash
+cd /tmp/ralph-m0/p11 && git init -q
+claude -p "/goal the file done.txt in the current directory exists containing the word done" \
+  --plugin-dir <repo>/spike/m0/probe-mod --permission-mode acceptEdits --output-format json
+```
+
+Events logged ([`evidence/p1.1-single-run/events.jsonl`](evidence/p1.1-single-run/events.jsonl)):
+
+```
+1 classic.SessionStart   1 session.start   1 command.run   1 prompt.submit
+4 turn.step              4 turn.step.result                1 turn.complete
+1 session.end
+```
+
+`session.compact`, `classic.PreCompact` and `classic.PostCompact` do not fire
+in a one-prompt run. A multi-turn headless session (`/goal …`, `/probe
+getgoal`, `/compact`, `/probe getgoal`) logged all ten events
+([`evidence/p1.1-multi-turn/events.jsonl`](evidence/p1.1-multi-turn/events.jsonl)):
+
+```
+{"event":"session.compact","input":{"trigger":"manual","messageCount":14},…}
+{"event":"classic.PreCompact","input":{…,"trigger":"manual","custom_instructions":null}}
+{"event":"classic.SessionStart","input":{…,"source":"compact","model":"claude-opus-5-5"}}
+{"event":"classic.PostCompact","input":{…,"trigger":"manual","compact_summary":"<analysis>…"}}
+{"event":"session.compact.result","messageCount":4,"tokensBefore":24122,"tokensAfter":17239}
+```
+
+Notes from building the probe, each confirmed in the test kit or a live run:
+
+- **`$.session.compact` is refused from a `command.run` hook**: "called from a
+  command.run hook, it would compact under the turn this hook is holding; call
+  it from a later event (turn.complete)". Test: `compact straight from a
+  command hook is refused by the engine`.
+- **A plugin's own `session.compact` hook hears its own compaction** when the
+  call is made from inside another of its hooks (`turn.complete`). A `$` call
+  skips only the calling hook. Test: `a compaction armed with a packet answers
+  with the packet, not core`.
+- `$.fs` has no append. The probe serialises read-modify-write per line, which
+  is fine for spike-sized logs but not for a shipped mod.
+- In `-p` mode, native `/goal` reports itself as "a session-scoped Stop hook".
+  A condition the model must not meet yet blocks turn-end 9 times, and then
+  the engine overrides it: "A hook blocked the turn from ending 9 consecutive
+  times—overriding and ending turn … Set CLAUDE_CODE_STOP_HOOK_BLOCK_CAP to
+  raise this limit" ([`evidence/p1.1-multi-turn/stream-system.jsonl`](evidence/p1.1-multi-turn/stream-system.jsonl)).
+
+## U1: capture the goal condition from `/goal …` input (#399)
+
+*Pending.*
+
+## U2: can a mod trigger `/clear` while idle? (#400)
+
+*Pending.*
+
+## U3: re-arm `/goal` after a clear (#401)
+
+*Pending.*
+
+## U4: the reliable "a clear just happened" signal (#402)
+
+*Pending.*
+
+## U5: `$.session.usage()` as the rotation trigger (#403)
+
+*Pending.*
+
+## U6: what `$.model.fork` costs at large context (#404)
+
+*Pending.*
+
+## U7: compaction-as-rotation, the primary hypothesis (#405)
+
+*Pending.*
+
+## U8: read or set the native goal (`GetGoal`/`SetGoal`) (#406)
+
+*Pending.*
+
+## U9: does `/compact` (manual and auto) keep an active goal? (#407)
+
+*Pending.*
+
+## Decisions for Frank
+
+*None yet.*
