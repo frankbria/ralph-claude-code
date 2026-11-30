@@ -724,10 +724,50 @@ the call instead, as the probe does with `packet`.
 
 ## U8: read or set the native goal (`GetGoal`/`SetGoal`) (#406)
 
-*Pending.* Early data from the P1.1 multi-turn run: both `/probe getgoal`
-calls, one before and one after `/compact`, were refused with
-`$.tool.call: no tool named "GetGoal" in this session` in a `-p` stream-json
-session ([`evidence/p1.1-multi-turn/events.jsonl`](evidence/p1.1-multi-turn/events.jsonl)).
+**Result: no-go on this build. `GetGoal`, `SetGoal` and `PauseGoal` are
+declared in 2.1.332's mod types but are not registered in CLI sessions,
+interactive or `-p`.** `$.tool.call` rejects both before any permission
+check, so there is no approval dialog to observe.
+
+| Check | `-p` | Interactive |
+|---|---|---|
+| `$.tool.call({ tool: 'GetGoal' })` from a hook | rejected: `$.tool.call: no tool named "GetGoal" in this session`, before and while a goal was active ([`u8-headless`](evidence/u8-headless/events.jsonl) 18:50:53 and 18:51:53; [`p1.1-multi-turn`](evidence/p1.1-multi-turn/events.jsonl)) | same, with a goal active ([`u7-u8-interactive`](evidence/u7-u8-interactive/events.jsonl) 17:31:46) |
+| `$.tool.call({ tool: 'SetGoal', condition })` | rejected: `no tool named "SetGoal" in this session` (18:50:53) | same ([`u8-interactive-setgoal`](evidence/u8-interactive-setgoal/events.jsonl) 18:52:50); no dialog appeared |
+| `$.tool.list()`, which includes deferred MCP tools, filtered for "goal" | `[]` | `[]`, with and without an active goal |
+| The tools in the recorded API request | — | `Agent, AskUserQuestion, Bash, Edit, ListAgents, Read, ReportFindings, ScheduleWakeup, Skill, ToolSearch, Workflow, DeferredToolPlaceholder, Write, advisor` ([`transcript-goal-compact-tools.jsonl`](evidence/u7-u8-interactive/transcript-goal-compact-tools.jsonl)) |
+| Asking the model | — | "GetGoal: absent / SetGoal: absent / PauseGoal: absent". `ToolSearch` for "goal": "no deferred tools matching" ([`transcript-goal-tool-questions.jsonl`](evidence/u7-u8-interactive/transcript-goal-tool-questions.jsonl)) |
+
+Probably they are gated behind a server-side flag, or exposed only on
+another surface (desktop, cloud). That is a guess: this spike could not
+check it.
+
+**What works instead** (U1, U3, and the `goalstatus` probe action):
+
+- **Read:** the native goal writes `goal_status` attachments to the session
+  transcript (`$.session.info().transcriptPath`). The last record gives the
+  state: `{sentinel: true, met: false}` when set, `{met, reason}` per
+  evaluator verdict, and `{sentinel: true, met: true}` after `/goal clear`.
+  `/probe goalstatus` reads the transcript's last 1 MiB and answered `active`
+  after `/goal` and `cleared` after `/goal clear` in `-p`
+  ([`u8-headless`](evidence/u8-headless/events.jsonl) 18:51:56 and 18:52:04);
+  `active` and then `met` interactively (U7). The final `met` record also
+  carries `iterations`, `durationMs` and `tokens` (37, 284026, 8549 in the U7
+  interactive run). A pause after the 9-block cap is not a `goal_status`
+  record but a `system`/`informational` row, "Goal paused · goal checks kept
+  finding it unmet this turn · send a message to continue". This format is
+  private and undocumented.
+- **Write:** `$.command.run({ command: 'goal', args })` (U3) uses the public
+  `/goal` command. It sets the goal directly, with no approval dialog for
+  Ralph to answer.
+
+**Recommendation:** do not depend on `GetGoal`/`SetGoal`. Use `/goal` through
+`$.command.run` to set and re-arm. Track goal state from Ralph's own
+`.ralph/goal.json`, fed by `command.run` (U1), and treat the transcript
+`goal_status` read as an optional cross-check behind a feature flag, re-checked
+on every Claude Code upgrade. If `GetGoal` ever appears in `$.tool.list()`,
+prefer it, but probe for it at `session.start` rather than assuming it. Ralph
+must never answer a `SetGoal` approval dialog; the command route doesn't
+raise one.
 
 ## U9: does `/compact` (manual and auto) keep an active goal? (#407)
 

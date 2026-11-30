@@ -1,0 +1,4 @@
+{"t":"2026-11-30T17:32:06.700Z","type":"user","content":"Look only at your own tool list. Do you have tools named GetGoal, SetGoal or PauseGoal? Reply with one line per name: present or absent. Do not call any tool."}
+{"t":"2026-11-30T17:32:07.622Z","type":"assistant","content":["GetGoal: absent\nSetGoal: absent\nPauseGoal: absent"]}
+{"t":"2026-11-30T17:32:56.707Z","type":"user","content":"Use the ToolSearch tool once with query \"goal\" and tell me the exact tool names it returns. Nothing else."}
+{"t":"2026-11-30T17:32:58.982Z","type":"assistant","content":["ToolSearch returned no tool names. It found no deferred tools matching \"goal\"."]}
