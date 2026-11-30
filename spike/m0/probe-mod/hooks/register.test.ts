@@ -233,3 +233,13 @@ test('compactcmd answers the /compact it runs with the packet', async ($, on) =>
   expect(events().some(e => e.event === 'session.compact.packet')).toBe(true)
 })
 
+
+test('command straight from a command hook is refused by the engine', async ($, on) => {
+  world(on)
+  on('command.run', () => ({ text: '' }))
+
+  await $.command.run(probe('command goal x'))
+
+  const action = events().find(e => e.event === 'probe.action') as { result?: { rejected?: string } }
+  expect(action.result?.rejected).toContain('called from a command.run hook')
+})

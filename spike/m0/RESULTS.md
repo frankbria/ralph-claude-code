@@ -35,10 +35,19 @@ only be observed in an interactive TUI and not headless, the section says so.
   `compactcmd [packet]` (`/compact` through `$.command.run`, answered the same
   way), `command <name> [args]` (`$.command.run`), `tools [filter]`
   (`$.tool.list()` names), `goalstatus` (the last `goal_status` record of the
-  session transcript, see U8), `submit <text>`. Each logs a `probe.action`
+  session transcript's last 1 MiB, see U8), `submit <text>`. Each logs a `probe.action`
   line. `command`, `compact` and `compactcmd` are refused straight from the
-  `/probe` command hook (it holds the turn), so run them with `later` or `arm`.
-- Every evidence file was produced by the probe as committed in this folder.
+  `/probe` command hook (it holds the turn), so run them with `later` or `arm`
+  (tests: `compact straight from a command hook is refused by the engine`,
+  `command straight from a command hook is refused by the engine`).
+  `/probe command` runs any slash command with the person's authority and no
+  allowlist: acceptable in a scratch workdir, not a pattern for the shipped mod.
+- **Evidence files**: every `events.jsonl` was written by the probe as
+  committed in this folder. `screen*.txt` are tmux captures of the TUI,
+  `stream-system.jsonl` is filtered `claude -p` stream output, and
+  `transcript-*.jsonl` are `jq` extractions of the session transcript, where
+  a raw row `{"type":"attachment","attachment":{"type":"goal_status",…}}` is
+  re-keyed as `{"t":…,"goal":{…}}`; the U8 parser reads the raw shape.
 - **Evidence files are unredacted** apart from truncated free text: they
   carry local paths such as `transcript_path` under the tester's home folder.
 - **Headless multi-turn**: [`drive.sh`](drive.sh) feeds a list of messages
@@ -61,7 +70,7 @@ spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-12/12 against the engine's own test kit.
+13/13 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
@@ -123,11 +132,10 @@ fallback (a `/ralph goal` wrapper or `GetGoal`) is needed to capture it.
 | `prompt.submit` | `command: { name: "goal", args: "<condition>" }`, and `text: "/goal <condition>"` | setting a goal; not `/goal clear` |
 
 `origin.kind` says who issued it: `sdk` in a `-p` run, `composer` when typed in
-the TUI, and `{ kind: "plugin", name }` when a mod re-arms the goal (U3). A
-mod's own `$.command.run({ command: "goal" })` made from a timer is not heard
-by that mod's `command.run` hook (a `$` call made from a timer skips all of
-the caller's own hooks); its `prompt.submit` hook does see it, with
-`origin.kind: "plugin"`
+the TUI, and `{ kind: "plugin", name }` when a mod re-arms the goal (U3).
+When the probe re-armed the goal with `$.command.run({ command: "goal" })`
+from a timer, its own `command.run` hook did not log that run, but its
+`prompt.submit` hook did, with `origin.kind: "plugin"`
 ([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl), 17:24:02). The Goal Keeper
 records the goals it re-arms itself, so it does not need to hear them.
 
