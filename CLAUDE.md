@@ -26,6 +26,10 @@ Ralph for Claude Code — an autonomous AI development loop system enabling cont
 - **ralph_enable.sh** — interactive wizard enabling Ralph in existing projects (environment detection, task source selection, generates `.ralphrc`)
 - **ralph_enable_ci.sh** — non-interactive version for CI/automation; `--json` output mode; exit codes: 0 (success), 1 (error), 2 (already enabled)
 
+### M0 platform spike (spike/m0/)
+
+Evidence for the `/goal` companion mod's platform unknowns (U1–U9, issues #398–#408). `spike/m0/probe-mod/` is a mod that logs every event Ralph depends on to `.ralph/spike/events.jsonl` and runs experiments via `/probe` (`claude plugin validate spike/m0/probe-mod`, `claude plugin test spike/m0/probe-mod`); `spike/m0/drive.sh` drives a multi-turn headless session (stream-json stdin); findings and raw log excerpts go in `spike/m0/RESULTS.md`, full logs in `spike/m0/evidence/`. Not covered by `npm test` (needs a logged-in `claude`).
+
 ### Library Components (lib/)
 
 - **circuit_breaker.sh** — prevents runaway loops via stagnation detection. States: CLOSED (normal) → HALF_OPEN (monitoring) → OPEN (halted), with automatic transitions and recovery. State file: `.ralph/.circuit_breaker_state` (JSON)

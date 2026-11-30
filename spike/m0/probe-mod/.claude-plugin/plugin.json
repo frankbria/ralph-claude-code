@@ -1,0 +1,6 @@
+{
+  "name": "ralph-probe",
+  "version": "0.1.0",
+  "description": "M0 spike instrument: logs every event Ralph's /goal companion depends on to .ralph/spike/events.jsonl",
+  "types": "./types/index.d.ts"
+}

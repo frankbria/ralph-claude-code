@@ -18,6 +18,9 @@
 .ralph/docs/generated/*
 !.ralph/docs/generated/.gitkeep
 
+# M0 spike probe logs (prompts, answers, summaries): evidence is copied by hand
+.ralph/spike/
+
 # General logs
 *.log
 
