@@ -16,8 +16,8 @@ WORK="$1"; shift
 
 mkdir -p "$WORK"
 # One workdir = one experiment: never let a rerun append to earlier evidence.
-if [[ -e "$WORK/.ralph/spike/events.jsonl" ]]; then
-  echo "refusing: $WORK already holds an events log; use a fresh workdir" >&2
+if [[ -e "$WORK/.ralph/spike/events.jsonl" || -e "$WORK/stream.jsonl" ]]; then
+  echo "refusing: $WORK already holds a run (events log or stream); use a fresh workdir" >&2
   exit 1
 fi
 [[ -d "$WORK/.git" ]] || git -C "$WORK" init -q
@@ -28,7 +28,7 @@ steps() {
     if [[ $step =~ ^wait:([0-9]+)$ ]]; then
       sleep "${BASH_REMATCH[1]}"
     else
-      jq -cn --arg t "$step" '{type: "user", message: {role: "user", content: $t}}'
+      jq -cn --arg t "$step" '{type: "user", message: {role: "user", content: $t}}' || return 1
     fi
   done
 }
