@@ -1,7 +1,8 @@
-import type { CommandRunInput, On, SessionCompactResult, SessionMessage } from 'claude-code'
+import type { CommandRunInput, On, SessionCompactResult, SessionMessage, TurnStepResult } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 const LOG = '.ralph/spike/events.jsonl'
+const USAGE = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, model: 'm' }
 const KEPT: SessionMessage = { role: 'user', text: 'kept', toolUses: [] }
 const compacted = (): SessionCompactResult => ({ messages: [KEPT] })
 const probe = (args: string): CommandRunInput => ({
@@ -12,11 +13,15 @@ const probe = (args: string): CommandRunInput => ({
 })
 
 // The engine beneath the probe: an in-memory file system and fixed session facts.
-function world(on: On) {
+function world(on: On, failWrites = 0) {
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(e.path) }))
   on('fs.read', (_, e) => ({ value: files.get(e.path) ?? '' }))
-  on('fs.write', (_, e) => (files.set(e.path, e.text), { value: undefined }))
+  on('fs.write', (_, e) => {
+    if (failWrites-- > 0) throw new Error('disk full')
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
   on('session.id', () => ({ value: 's1' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 10, window: 100, percent: 10 }, rateLimits: [] } }))
   on('session.version', () => ({ value: { version: '2.1.332', base: '2.1.332' } }))
@@ -40,9 +45,17 @@ test('every event Ralph depends on lands in the log, in order', async ($, on) =>
   world(on)
   on('turn.complete', () => ({ text: 'ok' }))
   on('session.compact', compacted)
+  on('prompt.submit', () => ({ text: '/goal x' }))
+  on('command.run', () => ({ text: '' }))
+  on('turn.step', async function* (_, e): AsyncGenerator<never, TurnStepResult> {
+    return { turnId: e.turnId, index: e.index, answer: 'a', toolUses: [], stopReason: 'end_turn', usage: USAGE }
+  })
 
   await $.session.start({ cwd: '.', surface: null, isInteractive: false })
   await $.classic.SessionStart({ source: 'clear' })
+  await $.prompt.submit({ text: '/goal x', origin: { kind: 'sdk' }, wait: false, command: { name: 'goal', args: 'x' } })
+  await $.command.run({ ...probe('x'), command: 'goal' })
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'm', messageCount: 1 })) void _
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   await $.session.compact({ trigger: 'manual', instructions: 'x', messages: [KEPT] })
   await $.classic.PreCompact({ trigger: 'manual', custom_instructions: null })
@@ -53,6 +66,10 @@ test('every event Ralph depends on lands in the log, in order', async ($, on) =>
   expect(names).toEqual([
     'session.start',
     'classic.SessionStart',
+    'prompt.submit',
+    'command.run',
+    'turn.step',
+    'turn.step.result',
     'turn.complete',
     'session.compact',
     'session.compact.result',
@@ -98,4 +115,28 @@ test('a compaction armed with a packet answers with the packet, not core', async
   const logged = events()
   expect(coreRan).toBe(false)
   expect(logged.some(e => e.event === 'session.compact.packet')).toBe(true)
+})
+
+test('a refused compaction does not leave its packet to answer the next /compact', async ($, on) => {
+  world(on)
+  let coreRan = false
+  on('session.compact', () => ((coreRan = true), compacted()))
+
+  await $.session.start({ cwd: '.', surface: null, isInteractive: false })
+  await $.command.run(probe('compact STALE PACKET'))
+  await $.session.compact({ trigger: 'manual', messages: [KEPT] })
+
+  expect(coreRan).toBe(true)
+  expect(events().some(e => e.event === 'session.compact.packet')).toBe(false)
+})
+
+test('a line that fails to land is counted on the next one', async ($, on) => {
+  world(on, 1)
+
+  await $.classic.SessionStart({ source: 'startup' })
+  await $.classic.SessionStart({ source: 'clear' })
+
+  const [line] = events() as { lostBefore?: number; input?: Record<string, unknown> }[]
+  expect(line?.input?.source).toBe('clear')
+  expect(line?.lostBefore).toBe(1)
 })

@@ -15,6 +15,11 @@ MOD="$(cd "$(dirname "$0")/probe-mod" && pwd)"
 WORK="$1"; shift
 
 mkdir -p "$WORK"
+# One workdir = one experiment: never let a rerun append to earlier evidence.
+if [[ -e "$WORK/.ralph/spike/events.jsonl" ]]; then
+  echo "refusing: $WORK already holds an events log; use a fresh workdir" >&2
+  exit 1
+fi
 [[ -d "$WORK/.git" ]] || git -C "$WORK" init -q
 
 steps() {
@@ -29,8 +34,16 @@ steps() {
 }
 
 claude --version > "$WORK/claude-version.txt"
+rc=0
 # shellcheck disable=SC2086  # CLAUDE_FLAGS is a deliberate word list
 steps "$@" | (cd "$WORK" && claude -p --input-format stream-json \
   --output-format stream-json --verbose --plugin-dir "$MOD" \
-  --permission-mode acceptEdits ${CLAUDE_FLAGS:-} > stream.jsonl 2> stderr.txt)
-echo "events: $WORK/.ralph/spike/events.jsonl ($(wc -l < "$WORK/.ralph/spike/events.jsonl") lines)"
+  --permission-mode acceptEdits ${CLAUDE_FLAGS:-} > stream.jsonl 2> stderr.txt) || rc=$?
+LOG="$WORK/.ralph/spike/events.jsonl"
+if [[ -f "$LOG" ]]; then
+  echo "events: $LOG ($(wc -l < "$LOG") lines)"
+else
+  echo "no events log written (is the probe loaded? see $WORK/stderr.txt)" >&2
+fi
+[[ $rc -eq 0 ]] || echo "claude exited $rc; see $WORK/stderr.txt" >&2
+exit "$rc"

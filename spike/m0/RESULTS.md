@@ -45,14 +45,14 @@ Re-run any experiment from the repository root:
 ```bash
 claude plugin validate spike/m0/probe-mod
 claude plugin test spike/m0/probe-mod
-spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe getgoal" wait:10
+spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 ```
 
 ## P1.1: probe mod (#398)
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-4/4 against the engine's own test kit.
+6/6 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
@@ -94,7 +94,9 @@ Notes from building the probe, each confirmed in the test kit or a live run:
   skips only the calling hook. Test: `a compaction armed with a packet answers
   with the packet, not core`.
 - `$.fs` has no append. The probe serialises read-modify-write per line, which
-  is fine for spike-sized logs but not for a shipped mod.
+  is fine for spike-sized logs but not for a shipped mod. A line that fails to
+  land is counted, and the next line that lands carries `lostBefore: <n>`, so
+  a gap is never read as an event that did not fire.
 - In `-p` mode, native `/goal` reports itself as "a session-scoped Stop hook".
   A condition the model must not meet yet blocks turn-end 9 times, and then
   the engine overrides it: "A hook blocked the turn from ending 9 consecutive
@@ -131,7 +133,10 @@ Notes from building the probe, each confirmed in the test kit or a live run:
 
 ## U8: read or set the native goal (`GetGoal`/`SetGoal`) (#406)
 
-*Pending.*
+*Pending.* Early data from the P1.1 multi-turn run: both `/probe getgoal`
+calls, one before and one after `/compact`, were refused with
+`$.tool.call: no tool named "GetGoal" in this session` in a `-p` stream-json
+session ([`evidence/p1.1-multi-turn/events.jsonl`](evidence/p1.1-multi-turn/events.jsonl)).
 
 ## U9: does `/compact` (manual and auto) keep an active goal? (#407)
 

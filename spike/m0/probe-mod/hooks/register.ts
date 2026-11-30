@@ -22,6 +22,9 @@ let packet: string | undefined
 // shortcut: $.fs has no append, so each line is read-modify-write, serialised
 // here; fine for spike-sized logs (< 4 MiB), not for a shipped mod.
 let writes: Promise<unknown> = Promise.resolve()
+// Lines that failed to land; reported on the next line that does, so a gap in
+// the log is never mistaken for an event that did not fire.
+let lost = 0
 
 export const clip = (s: unknown, n = 400): string => {
   const t = typeof s === 'string' ? s : JSON.stringify(s) ?? ''
@@ -32,11 +35,15 @@ function log($: $, event: string, data: Record<string, unknown> = {}) {
   writes = writes
     .then(async () => {
       const sessionId = await $.session.id().catch(() => null)
-      const line = `${JSON.stringify({ t: new Date().toISOString(), event, sessionId, ...data })}\n`
+      const gap = lost > 0 ? { lostBefore: lost } : {}
+      const line = `${JSON.stringify({ t: new Date().toISOString(), event, sessionId, ...gap, ...data })}\n`
       const prev = (await $.fs.exists(LOG)) ? await $.fs.read(LOG) : ''
       await $.fs.write(LOG, prev + line)
+      lost = 0
     })
-    .catch(() => undefined)
+    .catch(() => {
+      lost += 1
+    })
   return writes
 }
 
@@ -77,7 +84,12 @@ async function act($: $, action: string, arg: string, via: string) {
       }
       case 'compact':
         packet = arg || undefined
-        result = await $.session.compact({ instructions: 'M0 probe compaction' })
+        try {
+          result = await $.session.compact({ instructions: 'M0 probe compaction' })
+        } finally {
+          // A refused or skipped call must not leave the packet to answer a later /compact.
+          packet = undefined
+        }
         break
       case 'submit':
         result = await $.prompt.submit({ text: arg, asUser: true })
@@ -101,15 +113,31 @@ async function runArmed($: $, mode: string) {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // U4: what survived from before this start, read before it is overwritten.
+    const previous: Record<string, unknown> = { moduleNonce }
+    const errors: string[] = []
+    const attempt = async (what: string, run: () => Promise<unknown>) => {
+      try {
+        return await run()
+      } catch (err) {
+        errors.push(`${what}: ${String(err)}`)
+        return undefined
+      }
+    }
+    previous.state = await attempt('state.get', async () => (await $.state.get(NONCE)).value)
+    previous.store = await attempt('store.get', () => $.store.get('nonce'))
     moduleNonce = crypto.randomUUID()
-    await $.state.set(NONCE, moduleNonce)
-    await $.store.set('nonce', moduleNonce)
-    await $.command.register({
-      name: 'probe',
-      description: 'M0 spike: run or arm a platform experiment',
-      argumentHint: '[arm inline|after|midturn] <usage|state|getgoal|setgoal|fork|compact|submit> [arg]',
-    })
-    await log($, 'session.start', { input: e, moduleNonce, version: await $.session.version() })
+    await attempt('state.set', () => $.state.set(NONCE, moduleNonce))
+    await attempt('store.set', () => $.store.set('nonce', moduleNonce))
+    await attempt('command.register', () =>
+      $.command.register({
+        name: 'probe',
+        description: 'M0 spike: run or arm a platform experiment',
+        argumentHint: '[later | arm inline|after|midturn] <usage|state|getgoal|setgoal|fork|compact|submit> [arg]',
+      }),
+    )
+    const version = await attempt('session.version', () => $.session.version())
+    await log($, 'session.start', { input: e, previous, moduleNonce, version, errors })
     return next(e)
   })
 
@@ -139,7 +167,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    await log($, 'prompt.submit', { input: { ...e, text: clip(e.text, 2000) } })
+    await log($, 'prompt.submit', { input: e })
     return next(e)
   })
 
