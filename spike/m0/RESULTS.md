@@ -659,8 +659,10 @@ report `trigger: "manual"` even for a plugin compaction.
 
 ### 2. The packet becomes the new context
 
-The next turn's `usage().context.tokens` is the fresh-session baseline (system
-prompt and tools, ≈42–44K on this machine) plus the packet. The conversation
+The next turn's `usage().context.tokens` is the fresh-session baseline plus
+the packet. The baseline is ≈42–44K on this machine: about 14K of system
+prompt and tools (the cached prefix, U5) plus context the engine injects with
+each request, such as CLAUDE.md and hook output. The conversation
 itself is gone (`messageCount` 454 → 23):
 
 | Run | Before compaction | First reading after | Fresh session, same step |
@@ -669,7 +671,7 @@ itself is gone (`messageCount` 454 → 23):
 | `-p`, `/compact` command route | 46,291 | 42,374 | 42,728 |
 
 The packet itself is about 100 tokens, so "roughly the packet size" holds
-once the fixed system-prompt and tools overhead is subtracted.
+once that per-session baseline is subtracted.
 
 ### 3. Goal status after the plugin compaction: still active (the H1 go/no-go)
 
