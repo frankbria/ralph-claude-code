@@ -793,19 +793,23 @@ raise one.
 
 **Result: yes, both keep it, in `-p` and interactively.** The vision's "`/clear`
 and `/compact` both destroy the active goal" is wrong for `/compact`.
-After every compaction the engine writes the goal back into the transcript
-(a `goal_status` record with `sentinel: true`, `met: false`, right after the
-`compact_boundary`). The TUI keeps showing `◎ /goal active`, the evaluator
+With every core compaction the engine writes the goal back into the transcript:
+a `goal_status` record with `sentinel: true`, `met: false`, within about
+100 ms of the `compact_boundary`. By timestamp it came 92 ms after the
+boundary in the headless manual run and 30–48 ms before it in the other runs,
+so match on the boundary and accept the record on either side. The TUI keeps showing `◎ /goal active`, the evaluator
 keeps judging on the following turns, and the goal can be met afterwards.
 
-Every run used the READY.flag goal from U3. The operator creates the flag
-only after the compaction, so a `met` verdict can come only from the
-post-compaction session. Claude Code 2.1.332, `claude-opus-5-5`.
+Every run used the READY.flag goal from U3. The operator created the flag only
+after the compaction: logged in `flag-time-*.txt` for the headless runs; for
+the interactive runs, the test shell ran `touch` after the compaction step,
+and the pre-compaction `ls` showed no flag. So a `met` verdict can come only
+from the post-compaction session. Claude Code 2.1.332, `claude-opus-5-5`.
 
 | | Manual `/compact` | Auto-compaction |
 |---|---|---|
-| `-p` | boundary 18:54:59 (`trigger: manual`), goal re-recorded, flag 18:55:20, **`met: true` 18:55:56** ([`u9-headless/transcript-manual.jsonl`](evidence/u9-headless/transcript-manual.jsonl)) | two boundaries 19:00:49 and 19:01:08 (`trigger: auto`), goal re-recorded after each, flag 19:01:15, **`met: true` 19:03:06** ([`transcript-auto.jsonl`](evidence/u9-headless/transcript-auto.jsonl)) |
-| Interactive | `◎ /goal active (43s)` → `/compact` → "Compacted" → `◎ /goal active (1m)`; boundary 18:58:16, re-recorded, **`met: true` 18:58:52**, "✔ Goal achieved (1m · 10 turns · 4.1k tokens)" ([`u9-interactive-manual/`](evidence/u9-interactive-manual/)) | two auto compactions (77,302 → 47,131, then 94,730 → 17,557 tokens) with `◎ /goal active (2m)` throughout; verdicts resumed 17:42:32, then "✔ Goal achieved (2m · 19 turns · 8.9k tokens)" ([`u9-interactive-auto/`](evidence/u9-interactive-auto/)) |
+| `-p` | boundary 18:54:59 (`trigger: manual`), goal re-recorded, flag 18:55:20, **`met: true` 18:55:56** ([`u9-headless/transcript-manual.jsonl`](evidence/u9-headless/transcript-manual.jsonl)) | two boundaries 19:00:49 and 19:01:08 (`trigger: auto`), goal re-recorded at each, flag 19:01:15, **`met: true` 19:03:06** ([`transcript-auto.jsonl`](evidence/u9-headless/transcript-auto.jsonl)) |
+| Interactive | `◎ /goal active (43s)` → `/compact` → "Compacted" → `◎ /goal active (1m)`; boundary 18:58:16, re-recorded, **`met: true` 18:58:52**, "✔ Goal achieved (1m · 10 turns · 4.1k tokens)" ([`u9-interactive-manual/`](evidence/u9-interactive-manual/)) | two auto compactions (77,302 → 47,131, then 94,730 → 17,557 tokens) with `◎ /goal active (2m)` throughout; verdicts resumed 17:42:11 (between the two compactions) and continued after the second, then "✔ Goal achieved (2m · 19 turns · 8.9k tokens)" ([`u9-interactive-auto/`](evidence/u9-interactive-auto/)) |
 
 Runs ([`evidence/u9-headless/`](evidence/u9-headless/); the operator's
 `touch` runs in the test shell, and its time is in `flag-time-*.txt`):
@@ -853,7 +857,9 @@ Headless manual, from the transcript:
 
 How auto-compaction was triggered: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7` (an
 environment variable found in the 2.1.332 binary) makes it fire at about 7%
-of the 1M window. The model then read two ~80 KB files. Auto-compaction at
+of the 1M window. The model was asked to read two ~80 KB files in full; the
+Read tool cut both at its 25K-token cap (lines 1–670 and 1–1255 of 1,501),
+which was still enough to cross the threshold. Auto-compaction at
 the default threshold was seen once, without a goal, in the U5 run: mid-turn
 at 969,572 tokens (97%), after which the turn carried on.
 

@@ -12,7 +12,7 @@ Claude Code's native `/goal` (v2.1.139+) now does what Ralph's outer bash loop d
 What `/goal` does **not** do is keep the context healthy. In practice:
 
 - Context accumulates for the life of the goal, often to ~1M tokens, and every turn drags all of it along, which costs money and quality (context rot).
-- `/clear` destroys the active goal. `/compact` (manual or automatic) keeps it, as the M0 spike verified (`spike/m0/RESULTS.md`, U9), but the generic summary is not built to carry the evidence and next steps a long goal needs. So shedding context either ends the work (`/clear`) or hands it to a summary Ralph doesn't control (`/compact`).
+- `/clear` destroys the active goal. `/compact` keeps it, manual or automatic, as the M0 spike verified on Claude Code 2.1.332 (`spike/m0/RESULTS.md`, U9; automatic was tested with the threshold lowered to 7%), but the generic summary is not built to carry the evidence and next steps a long goal needs. So shedding context either ends the work (`/clear`) or hands it to a summary Ralph doesn't control (`/compact`).
 - The evaluator judges only what is visible in the current transcript. After any reset, earlier evidence of progress is gone.
 
 Ralph's founding principle was **fresh context per iteration**. That principle is now the missing piece. The new Ralph keeps the principle and drops the loop.
