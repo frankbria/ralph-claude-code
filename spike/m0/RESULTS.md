@@ -174,7 +174,71 @@ side: it logs both fields unchanged.
 
 ## U2: can a mod trigger `/clear` while idle? (#400)
 
-*Pending.*
+**Result: go, through `$.command.run`, not `$.prompt.submit`.**
+
+- `$.prompt.submit({ text: '/clear', asUser: true })` never sends `/clear`,
+  neither as a command nor as prompt text. The engine refuses any text that
+  begins with `/`, idle or from `turn.complete`, in `-p` and interactively:
+  `prompt.submit: submits a prompt to the model; a text beginning with / would
+  run a command as the user; run one with $.command.run({ command }) (host check)`.
+  This rules out the reported mid-turn misreading of a command as prompt text.
+- `$.command.run({ command: 'clear' })` runs the real `/clear` in every
+  position tried, in both modes:
+
+| Called from | `-p` (stream-json) | Interactive (TUI) |
+|---|---|---|
+| idle: a timer after a `/probe` command (`/probe later command clear`) | clears | clears |
+| inside `turn.complete`, awaited (`/probe arm inline command clear`) | clears | clears |
+| a timer started in `turn.complete` (`/probe arm after command clear`) | clears | clears |
+| straight from a `command.run` hook | refused in the engine's test kit: "called from a command.run hook, it would wait on the turn this hook is holding" | not tried live |
+
+Each clear logs the same sequence: `command.run` (`command: "clear"`,
+`origin.kind: "plugin"`, when the probe's hook hears it), then `session.end`
+with `reason: "clear"`, then `classic.SessionStart` with `source: "clear"` and
+a new session id. The TUI shows `❯ /clear` and an empty conversation.
+
+`-p`, Claude Code 2.1.332
+([`evidence/u2-headless/events-command-run-clear.jsonl`](evidence/u2-headless/events-command-run-clear.jsonl)):
+
+```bash
+spike/m0/drive.sh /tmp/ralph-m0/u2p2 "Reply with the single word: hi" wait:25 "/probe tools goal" wait:5 \
+  "/probe later command clear" wait:20 "/probe state" wait:5 "Reply with the single word: hi2" wait:25 \
+  "/probe arm inline command clear" wait:3 "Reply with the single word: hi3" wait:25 \
+  "/probe arm after command clear" wait:3 "Reply with the single word: hi4" wait:30 "/probe state" wait:5
+```
+
+```
+17:19:10 turn.complete      sid 88faec02
+17:19:10 command.run        sid 88faec02  {"command":"clear","args":"","origin":{"kind":"plugin","name":"ralph-probe"}}
+17:19:10 session.end        sid 88faec02  {"reason":"clear"}
+17:19:10 classic.SessionStart sid 14e3697a {"source":"clear"}
+17:19:10 probe.action       sid 14e3697a  {"action":"command","via":"armed:inline","result":{"text":""}}
+```
+
+Interactive (`claude --plugin-dir spike/m0/probe-mod` in tmux;
+[`evidence/u2-interactive/events.jsonl`](evidence/u2-interactive/events.jsonl),
+[`screen.txt`](evidence/u2-interactive/screen.txt)):
+
+```
+18:28:23 probe.action  {"action":"submit","via":"command:later","result":{"rejected":"HooksError: ralph-probe: prompt.submit: submits a prompt to the model; a text beginning with / would run a command as the user; …"}}
+18:29:02 turn.complete sid b1cd7110
+18:29:02 command.run   {"command":"clear","origin":{"kind":"plugin","name":"ralph-probe"}}
+18:29:02 session.end   {"reason":"clear"}
+18:29:02 classic.SessionStart sid 5d9e9414 {"source":"clear"}
+```
+
+**`$.prompt.submit` in `-p` mode** works for plain text: called idle (a
+timer) or from `turn.complete`, it queues a turn of its own, which runs
+once the session is idle. It logs `prompt.submit` with `origin: { kind:
+"plugin", name: "ralph-probe", asUser: true }`, and the model answers
+([`evidence/u2-headless/events-prompt-submit-text.jsonl`](evidence/u2-headless/events-prompt-submit-text.jsonl)).
+In the TUI the same prompt shows as "Prompt from the ralph-probe plugin". Only
+text starting with `/` is refused.
+
+**For the Rotator:** clear with `$.command.run({ command: 'clear' })` from
+`turn.complete` (or a timer it starts), never from a `command.run` hook and
+never through `$.prompt.submit`. This removes the vision's U2 risk, and the
+semi-automatic `$.ui.ask` fallback (H4) is not needed for the clear itself.
 
 ## U3: re-arm `/goal` after a clear (#401)
 
