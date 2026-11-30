@@ -153,7 +153,10 @@ export const register: Register = on => {
     if (first === 'arm') {
       const [mode, more] = word(rest)
       const [action, arg] = word(more)
-      armed = { mode: mode || 'after', action: action || 'usage', arg }
+      if (!['inline', 'after', 'midturn'].includes(mode)) {
+        return { text: `probe: unknown arm mode "${mode}" (inline|after|midturn); nothing armed` }
+      }
+      armed = { mode, action: action || 'usage', arg }
       await log($, 'probe.armed', { armed })
       return { text: `probe: armed ${action} (${mode})` }
     }

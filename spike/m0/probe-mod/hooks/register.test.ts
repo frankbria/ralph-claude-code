@@ -150,3 +150,32 @@ test('a /probe payload keeps its newlines', async ($, on) => {
   const action = events().find(e => e.event === 'probe.action') as { arg?: string }
   expect(action.arg).toBe('line one\n  line two')
 })
+
+test('an unknown arm mode arms nothing and keeps the pending experiment', async ($, on) => {
+  world(on)
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  await $.command.run(probe('arm inline usage'))
+  const refused = await $.command.run(probe('arm inlne usage'))
+  await $.turn.complete({ answer: 'a', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  expect(refused.text).toContain('nothing armed')
+  const ran = events().filter(e => e.event === 'probe.action') as { via?: string }[]
+  expect(ran.map(e => e.via)).toEqual(['armed:inline'])
+})
+
+test('U1: /goal is captured with its condition, from the command and the prompt', async ($, on) => {
+  world(on)
+  on('prompt.submit', () => ({ text: '' }))
+  on('command.run', () => ({ text: '' }))
+  const condition = 'all tests in test/auth pass'
+
+  await $.command.run({ ...probe(condition), command: 'goal' })
+  await $.prompt.submit({ text: `/goal ${condition}`, origin: { kind: 'composer' }, wait: false, command: { name: 'goal', args: condition } })
+
+  const [run, submit] = events() as { input?: { command?: unknown; args?: string; text?: string } }[]
+  expect(run?.input?.command).toBe('goal')
+  expect(run?.input?.args).toBe(condition)
+  expect(submit?.input?.command).toEqual({ name: 'goal', args: condition })
+  expect(submit?.input?.text).toBe(`/goal ${condition}`)
+})

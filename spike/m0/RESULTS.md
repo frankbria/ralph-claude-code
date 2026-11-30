@@ -54,7 +54,7 @@ spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-7/7 against the engine's own test kit.
+9/9 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
@@ -107,7 +107,47 @@ Notes from building the probe, each confirmed in the test kit or a live run:
 
 ## U1: capture the goal condition from `/goal …` input (#399)
 
-*Pending.*
+**Result: go, in both modes.** Two events carry the raw condition, and no
+fallback (a `/ralph goal` wrapper or `GetGoal`) is needed to capture it.
+
+| Event | Field with the condition | Fires for |
+|---|---|---|
+| `command.run` | `command: "goal"`, `args: "<condition>"` | every `/goal` (set, and `/goal clear` with `args: "clear"`); fires first |
+| `prompt.submit` | `command: { name: "goal", args: "<condition>" }`, and `text: "/goal <condition>"` | setting a goal; not `/goal clear` |
+
+`origin.kind` says who issued it: `sdk` in a `-p` run, `composer` when typed in
+the TUI, and `{ kind: "plugin", name }` when a mod re-arms the goal (U3).
+
+`-p` run (Claude Code 2.1.332;
+[`evidence/p1.1-single-run/events.jsonl`](evidence/p1.1-single-run/events.jsonl)):
+
+```bash
+claude -p "/goal the file done.txt in the current directory exists containing the word done" \
+  --plugin-dir spike/m0/probe-mod --permission-mode acceptEdits --output-format json
+```
+
+```
+{"event":"command.run","input":{"command":"goal","args":"the file done.txt in the current directory exists containing the word done","origin":{"kind":"sdk"},…}}
+{"event":"prompt.submit","input":{"text":"/goal the file done.txt in the current directory exists containing the word done","wait":false,"origin":{"kind":"sdk"},"command":{"name":"goal","args":"the file done.txt in the current directory exists containing the word done"}}}
+```
+
+Interactive run: `claude --plugin-dir spike/m0/probe-mod` in a tmux pane, with
+the goal typed at the prompt
+([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl)):
+
+```
+{"t":"…17:21:40.…","event":"command.run","input":{"command":"goal","args":"the file READY.flag exists in the current directory. Only the operator creates it: …","origin":{"kind":"composer"},"presentation":{"isFullscreen":true,"columns":160}}}
+{"t":"…17:21:40.…","event":"prompt.submit","input":{"text":"/goal the file READY.flag exists …","wait":false,"origin":{"kind":"composer"},"command":{"name":"goal","args":"the file READY.flag exists …"}}}
+```
+
+`/goal clear`, typed interactively, logs only `command.run` with `args: "clear"`
+([`evidence/u7-u8-interactive/events.jsonl`](evidence/u7-u8-interactive/events.jsonl), 17:31:57).
+
+**For the Goal Keeper:** hook `command.run` on `{ command: "goal" }` and treat
+`args` as the condition, except for `clear` (and any other subcommand the
+native `/goal` grows). The condition reaches the hook verbatim (conditions
+over 500 characters were not tried). Test: `U1: /goal is captured
+with its condition, from the command and the prompt`.
 
 ## U2: can a mod trigger `/clear` while idle? (#400)
 

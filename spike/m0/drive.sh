@@ -16,10 +16,12 @@ WORK="$1"; shift
 
 mkdir -p "$WORK"
 # One workdir = one experiment: never let a rerun append to earlier evidence.
-if [[ -e "$WORK/.ralph/spike/events.jsonl" || -e "$WORK/stream.jsonl" ]]; then
-  echo "refusing: $WORK already holds a run (events log or stream); use a fresh workdir" >&2
-  exit 1
-fi
+for out in .ralph/spike/events.jsonl stream.jsonl stderr.txt claude-version.txt; do
+  if [[ -e "$WORK/$out" ]]; then
+    echo "refusing: $WORK already holds a run ($out); use a fresh workdir" >&2
+    exit 1
+  fi
+done
 [[ -d "$WORK/.git" ]] || git -C "$WORK" init -q
 
 steps() {
