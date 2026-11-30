@@ -57,7 +57,7 @@ only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
 Single headless run, the acceptance command:
 
 ```bash
-cd /tmp/ralph-m0/p11 && git init -q
+cd /tmp/ralph-m0/demo398 && git init -q
 claude -p "/goal the file done.txt in the current directory exists containing the word done" \
   --plugin-dir <repo>/spike/m0/probe-mod --permission-mode acceptEdits --output-format json
 ```
