@@ -24,7 +24,8 @@ function world(on: On, failWrites = 0) {
     return { value: undefined }
   })
   on('session.id', () => ({ value: 's1' }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 10, window: 100, percent: 10 }, rateLimits: [] } }))
+  costUsd = 0
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 10, window: 100, percent: 10 }, rateLimits: [], cost: { usd: costUsd } } }))
   on('session.version', () => ({ value: { version: '2.1.332', base: '2.1.332' } }))
   on('command.register', () => ({ value: { command: 'probe' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -41,6 +42,8 @@ const goalRow = (attachment: Record<string, unknown>) =>
   JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', condition: 'c', ...attachment } })
 
 const files = new Map<string, string>()
+// The session's cost estimate as session.usage answers it; a test moves it.
+let costUsd = 0
 
 function events() {
   const text = [...files].find(([path]) => path.endsWith(LOG))?.[1] ?? ''
@@ -252,4 +255,30 @@ test('arm checks the action up front and defaults a bare arm to after usage', as
 
   expect(typo.text).toContain('unknown action "usgae"')
   expect(bare.text).toBe('probe: armed usage (after)')
+})
+
+test('U6: fork logs usage before and after the call, so its cost is the delta', async ($, on) => {
+  world(on)
+  costUsd = 1
+  const usage = { input_tokens: 34, output_tokens: 85, cache_read_input_tokens: 199966, cache_creation_input_tokens: 0 }
+  on('model.fork', () => ((costUsd = 1.05), { value: { isAnswered: true, text: 'a Ralph spike', usage, effort: 'medium' } }))
+
+  await $.command.run(probe('fork What is this?'))
+
+  const action = events().find(e => e.event === 'probe.action') as {
+    result?: { before?: { cost?: { usd?: number } }; after?: { cost?: { usd?: number } }; fork?: { usage?: unknown } }
+  }
+  expect(action.result?.before?.cost?.usd).toBe(1)
+  expect(action.result?.after?.cost?.usd).toBe(1.05)
+  expect(action.result?.fork?.usage).toEqual(usage)
+})
+
+test('U6: an unanswered fork is logged with its reason', async ($, on) => {
+  world(on)
+  on('model.fork', () => ({ value: { isAnswered: false, reason: 'nothing-to-fork' } }))
+
+  await $.command.run(probe('fork x'))
+
+  const action = events().find(e => e.event === 'probe.action') as { result?: { fork?: { reason?: string } } }
+  expect(action.result?.fork?.reason).toBe('nothing-to-fork')
 })
