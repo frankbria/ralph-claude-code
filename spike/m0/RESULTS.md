@@ -28,10 +28,17 @@ only be observed in an interactive TUI and not headless, the section says so.
   <action>` runs it on a timer after the command hook returns; `/probe arm
   inline|after|midturn <action> [arg]` runs it at the next main-thread
   `turn.complete` (awaited inside the hook, or on a timer after it) or at the
-  next `turn.step` (mid-turn). Actions: `usage`, `state`, `getgoal`,
-  `setgoal <condition>`, `fork <prompt>`, `compact [packet]` (the packet, if
-  given, is what the probe's `session.compact` hook answers with in place of
-  core's summary), `submit <text>`. Each logs a `probe.action` line.
+  next `turn.step` (mid-turn). Actions: `usage`, `state` (module variable,
+  `$.state`, `$.store`), `getgoal`, `setgoal <condition>`, `fork <prompt>`,
+  `compact [packet]` (`$.session.compact`; the packet, if given, is what the
+  probe's `session.compact` hook answers with in place of core's summary),
+  `compactcmd [packet]` (`/compact` through `$.command.run`, answered the same
+  way), `command <name> [args]` (`$.command.run`), `tools [filter]`
+  (`$.tool.list()` names), `goalstatus` (the last `goal_status` record of the
+  session transcript, see U8), `submit <text>`. Each logs a `probe.action`
+  line. `command`, `compact` and `compactcmd` are refused straight from the
+  `/probe` command hook (it holds the turn), so run them with `later` or `arm`.
+- Every evidence file was produced by the probe as committed in this folder.
 - **Evidence files are unredacted** apart from truncated free text: they
   carry local paths such as `transcript_path` under the tester's home folder.
 - **Headless multi-turn**: [`drive.sh`](drive.sh) feeds a list of messages
@@ -54,7 +61,7 @@ spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-9/9 against the engine's own test kit.
+12/12 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
@@ -112,11 +119,17 @@ fallback (a `/ralph goal` wrapper or `GetGoal`) is needed to capture it.
 
 | Event | Field with the condition | Fires for |
 |---|---|---|
-| `command.run` | `command: "goal"`, `args: "<condition>"` | every `/goal` (set, and `/goal clear` with `args: "clear"`); fires first |
+| `command.run` | `command: "goal"`, `args: "<condition>"` | every `/goal` a person issues (set, and `/goal clear` with `args: "clear"`); fires first |
 | `prompt.submit` | `command: { name: "goal", args: "<condition>" }`, and `text: "/goal <condition>"` | setting a goal; not `/goal clear` |
 
 `origin.kind` says who issued it: `sdk` in a `-p` run, `composer` when typed in
-the TUI, and `{ kind: "plugin", name }` when a mod re-arms the goal (U3).
+the TUI, and `{ kind: "plugin", name }` when a mod re-arms the goal (U3). A
+mod's own `$.command.run({ command: "goal" })` made from a timer is not heard
+by that mod's `command.run` hook (a `$` call made from a timer skips all of
+the caller's own hooks); its `prompt.submit` hook does see it, with
+`origin.kind: "plugin"`
+([`evidence/u1-u4-interactive/events.jsonl`](evidence/u1-u4-interactive/events.jsonl), 17:24:02). The Goal Keeper
+records the goals it re-arms itself, so it does not need to hear them.
 
 `-p` run (Claude Code 2.1.332;
 [`evidence/p1.1-single-run/events.jsonl`](evidence/p1.1-single-run/events.jsonl)):
@@ -146,8 +159,10 @@ the goal typed at the prompt
 **For the Goal Keeper:** hook `command.run` on `{ command: "goal" }` and treat
 `args` as the condition, except for `clear` (and any other subcommand the
 native `/goal` grows). The condition reaches the hook verbatim (conditions
-over 500 characters were not tried). Test: `U1: /goal is captured
-with its condition, from the command and the prompt`.
+over 500 characters were not tried). That the engine delivers these fields
+rests on the two live runs above. The harness test `U1: /goal is captured
+with its condition, from the command and the prompt` covers only the probe's
+side: it logs both fields unchanged.
 
 ## U2: can a mod trigger `/clear` while idle? (#400)
 
