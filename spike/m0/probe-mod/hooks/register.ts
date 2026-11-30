@@ -197,7 +197,7 @@ export const register: Register = on => {
 
   on('session.compact', async ($, e, next) => {
     await log($, 'session.compact', {
-      input: { trigger: e.trigger, instructions: e.instructions, messageCount: e.messages?.length },
+      input: { trigger: e.trigger, agentId: e.agentId, instructions: e.instructions, messageCount: e.messages?.length },
       usage: await usage($),
     })
     if (packet !== undefined) {
