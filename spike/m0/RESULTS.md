@@ -40,8 +40,10 @@ only be observed in an interactive TUI and not headless, the section says so.
   `/probe` command hook (it holds the turn), so run them with `later` or `arm`
   (tests: `compact straight from a command hook is refused by the engine`,
   `command straight from a command hook is refused by the engine`).
-  `/probe command` runs any slash command with the person's authority and no
-  allowlist: acceptable in a scratch workdir, not a pattern for the shipped mod.
+  `/probe command` runs any slash command, and `/probe submit` injects any
+  prompt, with the person's authority and no allowlist (and `drive.sh` runs
+  with `--permission-mode acceptEdits`): acceptable in a scratch workdir, not a
+  pattern for the shipped mod.
 - **Evidence files**: every `events.jsonl` was written by the probe as
   committed in this folder. `screen*.txt` are tmux captures of the TUI,
   `stream-system.jsonl` is filtered `claude -p` stream output, and
@@ -647,7 +649,7 @@ extracts.
 | `$.session.compact` from a `command.run` hook | refused in the engine's test kit: `called from a command.run hook, it would compact under the turn this hook is holding` (P1.1) | — |
 
 ```
-17:36:43 session.compact          {"trigger":"plugin","messageCount":…}
+17:36:43 session.compact          {"trigger":"plugin","messageCount":70}   ← e.messages.length, not turn.step's count
 17:36:43 session.compact.packet   {"chars":408}
 17:36:43 classic.PostCompact      {"trigger":"manual",…}      ← the classic event says manual
 17:36:43 probe.action             {"via":"armed:inline","result":{"messages":[{"role":"user","text":"RALPH HANDOFF PACKET. …"}]}}
@@ -659,8 +661,9 @@ report `trigger: "manual"` even for a plugin compaction.
 
 ### 2. The packet becomes the new context
 
-The next turn's `usage().context.tokens` is the fresh-session baseline plus
-the packet. The baseline is ≈42–44K on this machine: about 14K of system
+The next turn's `usage().context.tokens` is indistinguishable from a fresh
+session at the same step (within a few hundred tokens either way), so the
+packet replaced the whole conversation. The baseline is ≈42–44K on this machine: about 14K of system
 prompt and tools (the cached prefix, U5) plus context the engine injects with
 each request, such as CLAUDE.md and hook output. The conversation
 itself is gone (`messageCount` 454 → 23):
@@ -668,7 +671,7 @@ itself is gone (`messageCount` 454 → 23):
 | Run | Before compaction | First reading after | Fresh session, same step |
 |---|---|---|---|
 | Interactive, `$.session.compact` | 59,673 (`turn.step` messageCount 454) | 43,582 (messageCount 29) | 43,865 |
-| `-p`, `/compact` command route | 46,291 | 42,374 | 42,728 |
+| `-p`, `/compact` command route | 50,529 (at the compacting `turn.complete`) | 42,374 | 42,728 |
 
 The packet itself is about 100 tokens, so "roughly the packet size" holds
 once that per-session baseline is subtracted.
@@ -690,19 +693,24 @@ transcript's `goal_status` records, and the outcome.
 - `-p`, command route ([`u7-headless/transcript-goal-and-compact.jsonl`](evidence/u7-headless/transcript-goal-and-compact.jsonl)):
 
 ```
-18:44:14 compact_boundary
-18:44:14 goal_status {"met":false}
-18:44:45 (operator creates READY.flag)
-18:45:01 goal_status {"met":true,"reason":"…"}
+18:44:14.360 goal_status {"met":false}          ← last verdict before the compaction
+18:44:14.399 compact_boundary
+18:44:45     (operator creates READY.flag)
+18:45:01.897 goal_status {"met":true,"reason":"…"}
 ```
+
+In this headless run no `goal_status` record falls between the boundary and
+the `met` verdict. Survival is shown by the `met` verdict for the same
+condition, without a re-arm. Direct "still active after the compaction"
+records exist in the interactive runs (17:37:57 onwards).
 
 ### 4. Next turn: the verdict arrives and the evidence is re-surfaced
 
 In the interactive `$.session.compact` run, the first model step after the
 compaction (17:37:52) was a `Bash` `ls -la`, as the packet asked. The
-evaluator's verdicts resumed at 17:38:11 and cited that listing: "The only
-ls -la output in the transcript lists '.', '..', '.git' and '.ralph' with no
-READY.flag …". Because the evaluator judges only what is in the transcript,
+evaluator's verdicts resumed at 17:37:57 and cited that listing: "insufficient
+evidence in transcript: the only ls -la output shows total 16 with entries
+'.', '..', '.git' and …". Because the evaluator judges only what is in the transcript,
 the re-surface instruction is what lets it judge at all after a rotation.
 
 **For the Rotator and Rehydrator:** rotate at `turn.complete` by running
