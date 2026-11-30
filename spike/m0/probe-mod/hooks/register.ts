@@ -104,6 +104,12 @@ async function act($: $, action: string, arg: string, via: string) {
   return result
 }
 
+// The first word and the rest verbatim, so a payload keeps its newlines.
+export const word = (s: string): [string, string] => {
+  const m = /^\s*(\S*)\s*([\s\S]*)$/.exec(s)
+  return [m?.[1] ?? '', m?.[2] ?? '']
+}
+
 async function runArmed($: $, mode: string) {
   if (!armed || armed.mode !== mode) return
   const { action, arg } = armed
@@ -143,21 +149,22 @@ export const register: Register = on => {
 
   on('command.run', { command: 'probe' }, async ($, e) => {
     await log($, 'command.run', { input: e })
-    const [first = '', ...rest] = e.args.trim().split(/\s+/)
+    const [first, rest] = word(e.args)
     if (first === 'arm') {
-      const [mode = 'after', action = 'usage', ...arg] = rest
-      armed = { mode, action, arg: arg.join(' ') }
+      const [mode, more] = word(rest)
+      const [action, arg] = word(more)
+      armed = { mode: mode || 'after', action: action || 'usage', arg }
       await log($, 'probe.armed', { armed })
       return { text: `probe: armed ${action} (${mode})` }
     }
     if (first === 'later') {
       // The engine refuses compact from a command.run hook ("it would compact
       // under the turn this hook is holding"), so run it once this hook is done.
-      const [action = 'usage', ...arg] = rest
-      $.clock.after(0, () => act($, action, arg.join(' '), 'command:later'))
+      const [action, arg] = word(rest)
+      $.clock.after(0, () => act($, action || 'usage', arg, 'command:later'))
       return { text: `probe: ${action} scheduled` }
     }
-    const result = await act($, first, rest.join(' '), 'command')
+    const result = await act($, first, rest, 'command')
     return { text: `probe ${first}: ${clip(result, 2000)}` }
   })
 

@@ -140,3 +140,13 @@ test('a line that fails to land is counted on the next one', async ($, on) => {
   expect(line?.input?.source).toBe('clear')
   expect(line?.lostBefore).toBe(1)
 })
+
+test('a /probe payload keeps its newlines', async ($, on) => {
+  world(on)
+  on('prompt.submit', () => ({ text: '' }))
+
+  await $.command.run(probe('submit line one\n  line two'))
+
+  const action = events().find(e => e.event === 'probe.action') as { arg?: string }
+  expect(action.arg).toBe('line one\n  line two')
+})

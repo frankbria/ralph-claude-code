@@ -44,6 +44,7 @@ if [[ -f "$LOG" ]]; then
   echo "events: $LOG ($(wc -l < "$LOG") lines)"
 else
   echo "no events log written (is the probe loaded? see $WORK/stderr.txt)" >&2
+  [[ $rc -ne 0 ]] || rc=1
 fi
 [[ $rc -eq 0 ]] || echo "claude exited $rc; see $WORK/stderr.txt" >&2
 exit "$rc"

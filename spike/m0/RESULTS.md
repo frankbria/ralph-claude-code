@@ -32,6 +32,8 @@ only be observed in an interactive TUI and not headless, the section says so.
   `setgoal <condition>`, `fork <prompt>`, `compact [packet]` (the packet, if
   given, is what the probe's `session.compact` hook answers with in place of
   core's summary), `submit <text>`. Each logs a `probe.action` line.
+- **Evidence files are unredacted** apart from truncated free text: they
+  carry local paths such as `transcript_path` under the tester's home folder.
 - **Headless multi-turn**: [`drive.sh`](drive.sh) feeds a list of messages
   to one `claude -p --input-format stream-json` session, with `wait:<s>`
   steps between them, so slash commands and several turns run in one
@@ -52,7 +54,7 @@ spike/m0/drive.sh /tmp/m0-run "/goal <condition>" wait:60 "/probe usage" wait:10
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-6/6 against the engine's own test kit.
+7/7 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
