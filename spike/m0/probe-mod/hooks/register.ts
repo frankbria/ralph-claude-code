@@ -189,7 +189,7 @@ export const register: Register = on => {
       $.command.register({
         name: 'probe',
         description: 'M0 spike: run or arm a platform experiment',
-        argumentHint: '[later | arm inline|after|midturn] <usage|state|getgoal|setgoal|fork|compact|submit|command|tools|goalstatus|compactcmd> [arg]',
+        argumentHint: '[later | arm inline|after|midturn|midturn-timer] <usage|state|getgoal|setgoal|fork|compact|submit|command|tools|goalstatus|compactcmd> [arg]',
       }),
     )
     const version = await attempt('session.version', () => $.session.version())
@@ -205,8 +205,8 @@ export const register: Register = on => {
       const [rawAction, arg] = word(more)
       const mode = rawMode || 'after'
       const action = rawAction || 'usage'
-      if (!['inline', 'after', 'midturn'].includes(mode)) {
-        return { text: `probe: unknown arm mode "${mode}" (inline|after|midturn); nothing armed` }
+      if (!['inline', 'after', 'midturn', 'midturn-timer'].includes(mode)) {
+        return { text: `probe: unknown arm mode "${mode}" (inline|after|midturn|midturn-timer); nothing armed` }
       }
       if (!ACTIONS.includes(action)) return { text: `probe: unknown action "${action}"; nothing armed` }
       armed = { mode, action, arg }
@@ -238,7 +238,11 @@ export const register: Register = on => {
 
   on('turn.step', async function* ($, e, next) {
     await log($, 'turn.step', { input: e, usage: await usage($) })
-    if (e.agentId === undefined) await runArmed($, 'midturn')
+    if (e.agentId === undefined) {
+      await runArmed($, 'midturn')
+      // A timer that fires while the turn runs: the hook does not wait for it.
+      if (armed?.mode === 'midturn-timer') $.clock.after(0, () => runArmed($, 'midturn-timer'))
+    }
     const r = yield* next(e)
     await log($, 'turn.step.result', {
       turnId: e.turnId,
@@ -265,7 +269,8 @@ export const register: Register = on => {
       input: { trigger: e.trigger, agentId: e.agentId, instructions: e.instructions, messageCount: e.messages?.length },
       usage: await usage($),
     })
-    if (packet !== undefined) {
+    // An auto compaction that lands first must not consume the packet meant for ours.
+    if (packet !== undefined && e.trigger !== 'auto') {
       const text = packet
       packet = undefined
       await log($, 'session.compact.packet', { chars: text.length })

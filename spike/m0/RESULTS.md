@@ -31,9 +31,10 @@ in the TUI, and can be met after it. Only `/clear` ends it.
   `classic.SessionStart`, `classic.PreCompact`, `classic.PostCompact`.
 - **Experiments**: `/probe <action> [arg]` runs one now; `/probe later
   <action>` runs it on a timer after the command hook returns; `/probe arm
-  inline|after|midturn <action> [arg]` runs it at the next main-thread
-  `turn.complete` (awaited inside the hook, or on a timer after it) or at the
-  next `turn.step` (mid-turn). Actions: `usage`, `state` (module variable,
+  inline|after|midturn|midturn-timer <action> [arg]` runs it at the next
+  main-thread `turn.complete` (awaited inside the hook, or on a timer after
+  it), or at the next `turn.step` (mid-turn: awaited inside the hook, or on a
+  timer that fires while the turn runs). Actions: `usage`, `state` (module variable,
   `$.state`, `$.store`), `getgoal`, `setgoal <condition>`, `fork <prompt>`,
   `compact [packet]` (`$.session.compact`; the packet, if given, is what the
   probe's `session.compact` hook answers with in place of core's summary),
@@ -87,7 +88,7 @@ HQ="Write a handoff note for a fresh session continuing this work, using exactly
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-16/16 against the engine's own test kit.
+17/17 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 
@@ -653,6 +654,8 @@ extracts.
 | `$.session.compact` on a timer from `turn.complete` | **compacts** (18:47:46, [`u7-interactive-timer-and-command`](evidence/u7-interactive-timer-and-command/events.jsonl)) | not tried (same refusal expected) |
 | `$.command.run({command:'compact'})` from `turn.complete` | **compacts** (18:48:46, same file) | **compacts** (18:44:14, [`u7-headless/events-compactcmd.jsonl`](evidence/u7-headless/events-compactcmd.jsonl)) |
 | `$.session.compact` at `turn.step` (mid-turn) | **refused**: `$.session.compact: a turn is running (e538215e-…); the conversation compacts between turns, so call it from turn.complete or later` (17:35:22) | — |
+| `$.command.run({command:'compact'})` awaited at `turn.step` (`arm midturn compactcmd`) | — | **deadlock**: the turn never got past step 0; killed after 3+ min ([`u7-midturn-command/events-awaited-deadlock.jsonl`](evidence/u7-midturn-command/events-awaited-deadlock.jsonl)) |
+| `$.command.run({command:'compact'})` from a timer that fires mid-turn (`arm midturn-timer compactcmd`) | — | **queued**: issued at step 0 (19:53:52.8), ran at 19:53:54.778 right after `turn.complete`, compacted between turns ([`events-timer-queued.jsonl`](evidence/u7-midturn-command/events-timer-queued.jsonl)) |
 | `$.session.compact` from a `command.run` hook | refused in the engine's test kit: `called from a command.run hook, it would compact under the turn this hook is holding` (P1.1) | — |
 
 ```
@@ -799,7 +802,8 @@ raise one.
 and `/compact` both destroy the active goal" is wrong for `/compact`.
 With every core compaction the engine writes the goal back into the transcript:
 a `goal_status` record with `sentinel: true`, `met: false`, within about
-100 ms of the `compact_boundary`. By timestamp it came 92 ms after the
+100 ms of the `compact_boundary` (in the six compactions observed, not a
+guaranteed bound). By timestamp it came 92 ms after the
 boundary in the headless manual run and 30–48 ms before it in the other runs,
 so match on the boundary and accept the record on either side. The TUI keeps showing `◎ /goal active`, the evaluator
 keeps judging on the following turns, and the goal can be met afterwards.
@@ -825,7 +829,7 @@ D=/tmp/ralph-m0/u9p2
 spike/m0/drive.sh $D "/goal $C" wait:60 "/compact" wait:60 "Check once more with ls." wait:50
 
 # -p auto: threshold lowered; flag 40 s after the first auto compaction is logged
-D=/tmp/ralph-m0/u9p3; cp part00.txt part01.txt $D/   # two ~80 KB slices of this repo's text
+D=/tmp/ralph-m0/u9p3; mkdir -p $D; cp part00.txt part01.txt $D/   # two ~80 KB slices of this repo's text
 ( until grep -qs '"trigger":"auto"' $D/.ralph/spike/events.jsonl; do sleep 2; done; sleep 40; touch $D/READY.flag ) &
 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 spike/m0/drive.sh $D "/goal $C" wait:60 \
   "Use the Read tool to read part00.txt and part01.txt in full (one call each, do not summarize), then check once with ls." wait:150 \
@@ -886,4 +890,26 @@ operator-created flag instead.
 
 ## Decisions for Frank
 
-*None yet.*
+The evidence was not mixed: H1 works in both modes and H3 is proven as a
+fallback, so ADR 0003 makes a recommendation. These points still need the
+owner:
+
+1. **Accept ADR 0003.** It is filed as *Proposed*: H1 (compaction-as-rotation
+   via the `/compact` command route) with H3 as the fallback, pinned to
+   Claude Code ≥ 2.1.332.
+2. **Check the vision corrections against the build plan §8.** #408 asks for
+   the §1, §3, §4.1 and §5 corrections "listed in the build plan §8". That plan
+   is not in this repository, so the corrections in `docs/vision.md` were
+   derived from these results instead. Please compare them with your §8 list.
+3. **Accept depending on undocumented behaviour.** H1 relies on compaction
+   keeping the native goal (observed on 2.1.332, not documented). The optional
+   goal-state cross-check relies on the private `goal_status` transcript
+   records. The ADR covers this with a version pin and re-running the drive
+   scripts on each upgrade. The alternative is to wait for documented goal
+   APIs (`GetGoal`/`SetGoal` are declared in the types but not registered).
+4. **Usage spent by the spike:** the probe runs used the logged-in claude.ai
+   subscription. The two large-context runs (U5, U6) reached about $19.5 and
+   $5.4 in the session's own cost estimate (list price, not billed). Every
+   other run stayed at or under $2.5 (the largest was the three-compaction
+   headless U9 run). No extra paid usage or credentials were
+   needed.
