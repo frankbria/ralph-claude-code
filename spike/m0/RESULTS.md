@@ -802,7 +802,8 @@ raise one.
 and `/compact` both destroy the active goal" is wrong for `/compact`.
 With every core compaction the engine writes the goal back into the transcript:
 a `goal_status` record with `sentinel: true`, `met: false`, within about
-100 ms of the `compact_boundary`. By timestamp it came 92 ms after the
+100 ms of the `compact_boundary` (in the six compactions observed, not a
+guaranteed bound). By timestamp it came 92 ms after the
 boundary in the headless manual run and 30–48 ms before it in the other runs,
 so match on the boundary and accept the record on either side. The TUI keeps showing `◎ /goal active`, the evaluator
 keeps judging on the following turns, and the goal can be met afterwards.
@@ -828,7 +829,7 @@ D=/tmp/ralph-m0/u9p2
 spike/m0/drive.sh $D "/goal $C" wait:60 "/compact" wait:60 "Check once more with ls." wait:50
 
 # -p auto: threshold lowered; flag 40 s after the first auto compaction is logged
-D=/tmp/ralph-m0/u9p3; cp part00.txt part01.txt $D/   # two ~80 KB slices of this repo's text
+D=/tmp/ralph-m0/u9p3; mkdir -p $D; cp part00.txt part01.txt $D/   # two ~80 KB slices of this repo's text
 ( until grep -qs '"trigger":"auto"' $D/.ralph/spike/events.jsonl; do sleep 2; done; sleep 40; touch $D/READY.flag ) &
 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 spike/m0/drive.sh $D "/goal $C" wait:60 \
   "Use the Read tool to read part00.txt and part01.txt in full (one call each, do not summarize), then check once with ls." wait:150 \
