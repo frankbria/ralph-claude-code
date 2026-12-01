@@ -890,6 +890,12 @@ operator-created flag instead.
 
 ## Decisions for Frank
 
+> **Resolved 2026-11-30:** Frank accepted ADR 0003 (items 1 and 3). For
+> item 2, the vision was checked against the build plan §8: §1 (`/compact`),
+> §3, §4.1 and §5 were already done; the two missing corrections (drop the
+> unverified `v2.1.139+` from §1, and replace the nonexistent `milestone/M#`
+> labels in §10 with GitHub milestones) landed with the ADR acceptance.
+
 The evidence was not mixed: H1 works in both modes and H3 is proven as a
 fallback, so ADR 0003 makes a recommendation. These points still need the
 owner:
