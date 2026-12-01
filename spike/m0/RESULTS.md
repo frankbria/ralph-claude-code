@@ -88,7 +88,7 @@ HQ="Write a handoff note for a fresh session continuing this work, using exactly
 
 **Result: works.** `claude plugin validate spike/m0/probe-mod` passes (warnings
 only: no author, no icon). `claude plugin test spike/m0/probe-mod` passes
-16/16 against the engine's own test kit.
+17/17 against the engine's own test kit.
 
 Single headless run, the acceptance command:
 

@@ -67,12 +67,12 @@ The U7 go/no-go and U9 both say yes:
 The command route works in both modes, so **use `$.command.run({ command:
 'compact' })` everywhere** unless a later release lifts the headless
 restriction. Ralph recognises its own compaction by a flag it sets before the
-call, not by `trigger` (the classic events report `manual` for both) and not
+call (and never answers an `auto` compaction that lands first with the packet), not by `trigger` (the classic events report `manual` for both) and not
 by `classic.PreCompact` (it does not fire when the hook answers without
 `next`). Issue the compaction at `turn.complete`. Mid-turn,
 `$.session.compact()` is refused (`a turn is running …`). The command route
-issued from a timer that fires mid-turn is queued until the turn ends and then
-compacts between turns. **Awaiting `$.command.run` inside a turn hook
+issued from a timer that fires mid-turn was queued until the turn ended and
+then compacted between turns (observed once; do not design on it). **Awaiting `$.command.run` inside a turn hook
 (`turn.step`) deadlocks the turn**
 ([U7 §1](../../spike/m0/RESULTS.md#1-between-turns-it-succeeds-while-a-turn-runs-it-is-refused)).
 

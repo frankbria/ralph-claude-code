@@ -269,7 +269,8 @@ export const register: Register = on => {
       input: { trigger: e.trigger, agentId: e.agentId, instructions: e.instructions, messageCount: e.messages?.length },
       usage: await usage($),
     })
-    if (packet !== undefined) {
+    // An auto compaction that lands first must not consume the packet meant for ours.
+    if (packet !== undefined && e.trigger !== 'auto') {
       const text = packet
       packet = undefined
       await log($, 'session.compact.packet', { chars: text.length })

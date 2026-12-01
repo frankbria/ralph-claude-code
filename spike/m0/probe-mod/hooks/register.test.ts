@@ -282,3 +282,23 @@ test('U6: an unanswered fork is logged with its reason', async ($, on) => {
   const action = events().find(e => e.event === 'probe.action') as { result?: { fork?: { reason?: string } } }
   expect(action.result?.fork?.reason).toBe('nothing-to-fork')
 })
+
+test('an auto compaction does not consume a pending packet', async ($, on) => {
+  world(on)
+  const triggers: string[] = []
+  on('session.compact', (_, e) => (triggers.push(e.trigger), compacted()))
+  on('command.run', async (_, e) => {
+    if (e.command === 'compact') {
+      await $.session.compact({ trigger: 'auto', messages: [KEPT] })
+      await $.session.compact({ trigger: 'manual', messages: [KEPT] })
+    }
+    return { text: '' }
+  })
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  await $.command.run(probe('arm inline compactcmd PACKET'))
+  await $.turn.complete({ answer: 'a', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+
+  expect(triggers).toEqual(['auto'])
+  expect(events().filter(e => e.event === 'session.compact.packet').length).toBe(1)
+})
