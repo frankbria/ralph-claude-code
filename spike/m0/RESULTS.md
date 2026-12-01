@@ -764,7 +764,11 @@ check it.
   This format is private and undocumented. Because only the last 1 MiB is read,
   `records` under-counts in long sessions (48 of 49 in the U7 interactive run).
   After one very large turn the last record can fall outside the window, so
-  `none` means "no record in the window", not "no goal".
+  `none` means "no record in the window", not "no goal". It also cannot tell a **paused**
+  goal from an active one: the last `goal_status` still reads `met: false`, and
+  the pause shows only as the later system row. And `/goal clear` after a goal
+  was already met writes no clear record, so the state stays `met` (seen in the
+  PR #434 demo).
 - **Write:** `$.command.run({ command: 'goal', args })` (U3) uses the public
   `/goal` command. It sets the goal directly, with no approval dialog for
   Ralph to answer.
