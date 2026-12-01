@@ -11,8 +11,13 @@ only be observed in an interactive TUI and not headless, the section says so.
 | Compaction | Goal after it | Evidence |
 |---|---|---|
 | Plugin-triggered, answered with Ralph's packet (`$.session.compact` interactively; `/compact` via `$.command.run` in both modes) | **Survives**: same session, `◎ /goal active`, evaluator keeps judging, goal later met | [U7](#u7-compaction-as-rotation-the-primary-hypothesis-405) |
-| Manual `/compact` | *pending (U9, #407)* | |
-| Auto-compaction | *pending (U9, #407)* | |
+| Manual `/compact` | **Survives**: `◎ /goal active` after it, goal re-recorded, evaluator keeps judging, goal later met (`-p` and TUI) | [U9](#u9-does-compact-manual-and-auto-keep-an-active-goal-407) |
+| Auto-compaction | **Survives**: same as manual (`-p` and TUI; threshold lowered with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7`) | [U9](#u9-does-compact-manual-and-auto-keep-an-active-goal-407) |
+| `/clear` (for contrast) | **Lost**: the indicator disappears; the goal must be re-armed (U3) | [U2](#u2-can-a-mod-trigger-clear-while-idle-400), [U3](#u3-re-arm-goal-after-a-clear-401) |
+
+**Answer: yes.** On Claude Code 2.1.332 an active `/goal` survives every kind
+of compaction tested (plugin-triggered, manual `/compact`, auto), in `-p` and
+in the TUI, and can be met after it. Only `/clear` ends it.
 
 ## Environment and method
 
@@ -759,7 +764,11 @@ check it.
   This format is private and undocumented. Because only the last 1 MiB is read,
   `records` under-counts in long sessions (48 of 49 in the U7 interactive run).
   After one very large turn the last record can fall outside the window, so
-  `none` means "no record in the window", not "no goal".
+  `none` means "no record in the window", not "no goal". It also cannot tell a **paused**
+  goal from an active one: the last `goal_status` still reads `met: false`, and
+  the pause shows only as the later system row. And `/goal clear` after a goal
+  was already met writes no clear record, so the state stays `met` (seen in the
+  PR #434 demo).
 - **Write:** `$.command.run({ command: 'goal', args })` (U3) uses the public
   `/goal` command. It sets the goal directly, with no approval dialog for
   Ralph to answer.
@@ -786,7 +795,94 @@ raise one.
 
 ## U9: does `/compact` (manual and auto) keep an active goal? (#407)
 
-*Pending.*
+**Result: yes, both keep it, in `-p` and interactively.** The vision's "`/clear`
+and `/compact` both destroy the active goal" is wrong for `/compact`.
+With every core compaction the engine writes the goal back into the transcript:
+a `goal_status` record with `sentinel: true`, `met: false`, within about
+100 ms of the `compact_boundary`. By timestamp it came 92 ms after the
+boundary in the headless manual run and 30–48 ms before it in the other runs,
+so match on the boundary and accept the record on either side. The TUI keeps showing `◎ /goal active`, the evaluator
+keeps judging on the following turns, and the goal can be met afterwards.
+
+Every run used the READY.flag goal from U3. The operator created the flag only
+after the compaction: logged in `flag-time-*.txt` for the headless runs; for
+the interactive runs, the test shell ran `touch` after the compaction step,
+and the pre-compaction `ls` showed no flag. So a `met` verdict can come only
+from the post-compaction session. Claude Code 2.1.332, `claude-opus-5-5`.
+
+| | Manual `/compact` | Auto-compaction |
+|---|---|---|
+| `-p` | boundary 18:54:59 (`trigger: manual`), goal re-recorded, flag 18:55:20, **`met: true` 18:55:56** ([`u9-headless/transcript-manual.jsonl`](evidence/u9-headless/transcript-manual.jsonl)) | two boundaries 19:00:49 and 19:01:08 (`trigger: auto`), goal re-recorded at each, flag 19:01:15, **`met: true` 19:03:06** ([`transcript-auto.jsonl`](evidence/u9-headless/transcript-auto.jsonl)) |
+| Interactive | `◎ /goal active (43s)` → `/compact` → "Compacted" → `◎ /goal active (1m)`; boundary 18:58:16, re-recorded, **`met: true` 18:58:52**, "✔ Goal achieved (1m · 10 turns · 4.1k tokens)" ([`u9-interactive-manual/`](evidence/u9-interactive-manual/)) | two auto compactions (77,302 → 47,131, then 94,730 → 17,557 tokens) with `◎ /goal active (2m)` throughout; verdicts resumed 17:42:11 (between the two compactions) and continued after the second, then "✔ Goal achieved (2m · 19 turns · 8.9k tokens)" ([`u9-interactive-auto/`](evidence/u9-interactive-auto/)) |
+
+Runs ([`evidence/u9-headless/`](evidence/u9-headless/); the operator's
+`touch` runs in the test shell, and its time is in `flag-time-*.txt`):
+
+```bash
+# -p manual: flag 20 s after the compaction result is logged
+D=/tmp/ralph-m0/u9p2
+( until grep -qs session.compact.result $D/.ralph/spike/events.jsonl; do sleep 2; done; sleep 20; touch $D/READY.flag ) &
+spike/m0/drive.sh $D "/goal $C" wait:60 "/compact" wait:60 "Check once more with ls." wait:50
+
+# -p auto: threshold lowered; flag 40 s after the first auto compaction is logged
+D=/tmp/ralph-m0/u9p3; cp part00.txt part01.txt $D/   # two ~80 KB slices of this repo's text
+( until grep -qs '"trigger":"auto"' $D/.ralph/spike/events.jsonl; do sleep 2; done; sleep 40; touch $D/READY.flag ) &
+CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 spike/m0/drive.sh $D "/goal $C" wait:60 \
+  "Use the Read tool to read part00.txt and part01.txt in full (one call each, do not summarize), then check once with ls." wait:150 \
+  "Check once more with ls." wait:50
+
+# -p, one session (events-all-three.jsonl): the goal survived the manual and both auto compactions
+# ($.session.compact itself was refused headless, see U7); the flag (sleep 420) landed after the last
+# check, so this run never reached met
+CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 spike/m0/drive.sh /tmp/ralph-m0/u9p "/goal $C" wait:60 "/compact" wait:60 \
+  "Check once more with ls." wait:50 "/probe arm inline compact $PK" wait:3 "Check once more with ls." wait:60 \
+  "Check once more with ls." wait:50 "Use the Read tool to read part00.txt and part01.txt …, then check once with ls." wait:130 \
+  "Check once more with ls." wait:50
+
+# interactive manual: claude --plugin-dir spike/m0/probe-mod in tmux; type /goal $C, then /compact,
+#   then (touch READY.flag) and "Check once more with ls."
+# interactive auto: the same, started as `env CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7 claude --plugin-dir …`, and
+#   "Use the Read tool to read part00.txt and part01.txt in full …, then check once with ls." in place of /compact
+```
+
+The `◎ /goal active` readings were watched live in the tmux pane; the
+committed `screen.txt` files keep the final screen ("Compacted", "✔ Goal
+achieved").
+
+Headless manual, from the transcript:
+
+```
+18:54:28 goal_status {"met":false}
+18:54:59 compact_boundary {"trigger":"manual"}
+18:54:59 goal_status {"met":false,"sentinel":true}      ← goal written back after the compaction
+18:55:20 (operator creates READY.flag)
+18:55:56 goal_status {"met":true,"reason":"…"}
+```
+
+How auto-compaction was triggered: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=7` (an
+environment variable found in the 2.1.332 binary) makes it fire at about 7%
+of the 1M window. The model was asked to read two ~80 KB files in full; the
+Read tool cut both at its 25K-token cap (lines 1–670 and 1–1255 of 1,501),
+which was still enough to cross the threshold. Auto-compaction at
+the default threshold was seen once, without a goal, in the U5 run: mid-turn
+at 969,572 tokens (97%), after which the turn carried on.
+
+The engine's own compaction summary keeps the condition: it is written back
+verbatim in the `goal_status` record. It does not keep Ralph's handoff
+structure. That is why U7 answers `session.compact` with its own packet
+instead of letting core summarise.
+
+**Earlier attempt, kept for the record**
+([`u9-interactive-manual/first-attempt/`](evidence/u9-interactive-manual/first-attempt/)):
+the goal survived a manual `/compact` (indicator and verdicts after it), but
+was never judged `met`. That condition said "do NOT create it until I say
+so", and the evaluator would not accept my go-ahead: it arrived inside the
+goal's stop-hook reminder block, and the evaluator read it as hook output, not
+as a user message. That is a lesson for goal wording (no permission clauses
+that need a later user message), not a compaction effect. Later runs used the
+operator-created flag instead.
+
+`docs/vision.md` §1 is corrected to match.
 
 ## Decisions for Frank
 
