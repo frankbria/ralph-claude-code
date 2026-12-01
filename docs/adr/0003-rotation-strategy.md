@@ -1,6 +1,6 @@
 # ADR 0003: Rotation Strategy for the `/goal` Companion Mod
 
-- **Status:** Proposed (accepting it is the M0 exit criterion; see "Decisions for Frank" in RESULTS.md)
+- **Status:** Accepted (2026-11-30, by Frank Bria; this closes the M0 exit criterion)
 - **Date:** 2026-11-30
 - **Deciders:** Frank Bria
 - **Tracking issue:** [#408](https://github.com/frankbria/ralph-claude-code/issues/408) (`[P1.11]`), M0 exit criterion

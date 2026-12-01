@@ -7,7 +7,7 @@
 
 ## 1. Why this exists
 
-Claude Code's native `/goal` (v2.1.139+) now does what Ralph's outer bash loop did: it keeps Claude working, turn after turn, until a completion condition is met, judged by a separate evaluator model after each turn. Maintaining a parallel loop that duplicates a built-in is no longer a good use of the project.
+Claude Code's native [`/goal`](https://code.claude.com/docs/en/goal) now does what Ralph's outer bash loop did: it keeps Claude working, turn after turn, until a completion condition is met, judged by a separate evaluator model after each turn. Maintaining a parallel loop that duplicates a built-in is no longer a good use of the project.
 
 What `/goal` does **not** do is keep the context healthy. In practice:
 
@@ -253,5 +253,5 @@ The CodeFRAME plugin declares Ralph as a plugin dependency instead of duplicatin
 
 - **Title format:** `[M#] <verb> <thing>`, for example `[M2] Rotate only at clean turn boundaries`.
 - **Each issue includes:** the milestone, the component (§4.1), acceptance criteria written as checks that can be run or demonstrated, and any platform unknown it depends on (U1–U6).
-- **Labels:** `milestone/M#`, `component/<name>`, `platform-unknown`, `provider`, `contract-change`. Any change to the §4.4 interface needs the `contract-change` label and a note on CodeFRAME compatibility.
+- **Milestone and labels:** set the matching GitHub milestone (for example `M0 — Platform spike`); labels `component/<name>`, `platform-unknown`, `provider`, `contract-change`. Any change to the §4.4 interface needs the `contract-change` label and a note on CodeFRAME compatibility.
 - **Definition of done:** tests written with the mods test harness, an updated `docs/`, and `claude plugin validate` passing.
