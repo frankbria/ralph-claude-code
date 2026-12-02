@@ -1,0 +1,42 @@
+# adapter-claude-code (plugin `ralph`)
+
+The Claude Code plugin for Ralph, the `/goal` companion: a mod (function
+hooks) that wires Claude Code events to [`ralph-core`](../ralph-core).
+Private, not published to any marketplace. Needs Claude Code **2.1.332** or
+newer ([ADR 0003](../../docs/adr/0003-rotation-strategy.md)).
+
+## Contract
+
+What the plugin hooks and does in a session:
+
+| Event | What Ralph does |
+|---|---|
+| `session.start` | registers the `/ralph` command |
+| `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): prints this session's goal from `.ralph/goal.json`, or that there is none |
+
+It reads files only under `.ralph/` through `$.fs`, makes no network calls,
+runs no processes and never approves a tool call (vision §8).
+
+## Run it
+
+```bash
+claude --plugin-dir packages/adapter-claude-code
+```
+
+## Develop
+
+```bash
+npm run vendor        # after any change in packages/ralph-core or context-packet
+npm run test:plugin   # claude plugin validate + claude plugin test (tests/*.test.ts)
+```
+
+- `hooks/register.ts`: the hooks module; `hooks/io.ts`: `IO` over `$.fs`.
+- `vendor/`: a generated copy of the core packages (a hooks module may import
+  only files inside its plugin folder). Don't edit it; CI checks it is fresh.
+- `tests/`: harness tests; `tests/world.ts` stands in for the engine (an
+  in-memory `$.fs` with the `ifVersion` contract, fixed session ids).
+- Type-check: the engine lays its API types in `.claude-plugin/types/` when it
+  loads the plugin from a folder it hot-reloads (`tsc -p
+  packages/adapter-claude-code`). Elsewhere, use the `tsconfig.json` in the
+  header of the API file the `plugin-authoring` skill writes, with
+  `allowImportingTsExtensions` added.

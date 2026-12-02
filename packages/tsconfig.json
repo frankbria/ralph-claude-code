@@ -1,0 +1,18 @@
+{
+  "//": "Type-checks the Node-side packages. The plugin (adapter-claude-code) is checked against the engine's own types: see its README.",
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "types": ["node"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["context-packet/src", "ralph-core/src", "ralph-core/test", "cli/src", "cli/test"]
+}

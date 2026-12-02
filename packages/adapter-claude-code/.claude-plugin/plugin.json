@@ -1,0 +1,8 @@
+{
+  "name": "ralph",
+  "version": "0.1.0",
+  "description": "Ralph: keeps a native /goal alive across /clear and /compact, with status, pause and resume",
+  "author": { "name": "Frank Bria", "url": "https://github.com/frankbria" },
+  "license": "MIT",
+  "repository": "https://github.com/frankbria/ralph-claude-code"
+}

@@ -30,6 +30,23 @@ Ralph for Claude Code — an autonomous AI development loop system enabling cont
 
 Evidence for the `/goal` companion mod's platform unknowns (U1–U9, issues #398–#408). `spike/m0/probe-mod/` is a mod that logs every event Ralph depends on to `.ralph/spike/events.jsonl` and runs experiments via `/probe` (`claude plugin validate spike/m0/probe-mod`, `claude plugin test spike/m0/probe-mod`); `spike/m0/drive.sh` drives a multi-turn headless session (stream-json stdin); findings and raw log excerpts go in `spike/m0/RESULTS.md`, full logs in `spike/m0/evidence/`. Not covered by `npm test` (needs a logged-in `claude`).
 
+### `/goal` companion plugin (packages/)
+
+The mod-based rewrite ([docs/vision.md](docs/vision.md), [ADR 0003](docs/adr/0003-rotation-strategy.md)), built alongside the bash code, which stays where it is until M6. TypeScript run directly by Node >= 22.18 (type stripping: no enums/namespaces/parameter properties, imports spell `.ts`); private, nothing published. Each package README states its contract.
+
+- **packages/context-packet** — the contract shared with CodeFRAME (vision §4.4): `IO` (`read` → `{text, version}|null`, `write(path, text, {ifVersion})` → false on a version miss, `now`), `GoalState`, `ContextProvider`/`ContextSection`/`PacketContext`. Types only; a change is a `contract-change`
+- **packages/ralph-core** — agent-independent logic, all I/O through an injected `IO`, no `$`/Node imports. `.ralph/goal.json` = `{version: 1, goals: {"<agent>:<sessionId>": {sessionId, condition, state, createdAt, updatedAt, rotations}}}` (keyed by session, never by directory); `statusReport`
+- **packages/adapter-claude-code** — the Claude Code plugin `ralph` (`hooks/register.ts`; `hooks/io.ts` implements `IO` over `$.fs`, `ifVersion` atomic across sessions). A hooks module can import only files inside its plugin folder (validate refuses `../../ralph-core`, and symlinks), so `npm run vendor` (`packages/vendor.sh`) copies the core packages' `src/` into `vendor/` with the same layout; CI fails on a stale copy. `$` may cross an import only into a function *declaration* (validate refuses an arrow bound to a const). The engine prefixes command output with `ralph: `. Harness tests in `tests/` (`tests/world.ts` fakes `$.fs`; fs hooks receive absolute paths)
+- **packages/cli** — `node packages/cli/src/main.ts status [repo]` lists recorded goals via a Node `IO`
+
+```bash
+npm run test:ts       # node:test unit tests (packages/*/test)
+npm run typecheck     # tsc over context-packet, ralph-core, cli
+npm run vendor        # refresh the plugin's copy of the core after editing it
+npm run test:plugin   # claude plugin validate + claude plugin test packages/adapter-claude-code
+claude --plugin-dir packages/adapter-claude-code   # try it; /ralph status
+```
+
 ### Library Components (lib/)
 
 - **circuit_breaker.sh** — prevents runaway loops via stagnation detection. States: CLOSED (normal) → HALF_OPEN (monitoring) → OPEN (halted), with automatic transitions and recovery. State file: `.ralph/.circuit_breaker_state` (JSON)
@@ -330,6 +347,7 @@ Tests use bats, organized under `tests/unit/`, `tests/integration/`, and `tests/
 ## CI/CD Pipeline
 
 GitHub Actions (`.github/workflows/`):
+- **test.yml** `packages` job — the TypeScript packages on Node 22: `npm ci`, typecheck, `test:ts`, vendored-copy freshness, then `claude plugin validate` + `claude plugin test` with `@anthropic-ai/claude-code` pinned (2.1.333)
 - **test.yml** — unit, integration, E2E on push to `main`/`develop` and PRs to `main`; unit and E2E suites are blocking, integration is currently advisory (`|| true`); kcov coverage uploaded as informational artifact
 - **docker-publish.yml** — builds + publishes the ralph-sandbox image to GHCR on `v*` tags (Issue #298): amd64 smoke test (`claude --version` as non-root) gates the multi-arch (amd64+arm64) push; `workflow_dispatch` with `push=false` (default) is a dry-run usable from any branch; auth is the workflow `GITHUB_TOKEN` only
 - **claude.yml** / **claude-code-review.yml** — Claude Code GitHub Actions integration and automated PR review

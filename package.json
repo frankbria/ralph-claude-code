@@ -12,7 +12,11 @@
     "test": "bats tests/unit/ tests/integration/",
     "test:unit": "bats tests/unit/",
     "test:integration": "bats tests/integration/",
-    "test:e2e": "bats tests/e2e/"
+    "test:e2e": "bats tests/e2e/",
+    "test:ts": "node --test 'packages/*/test/*.test.ts'",
+    "typecheck": "tsc -p packages/tsconfig.json",
+    "vendor": "packages/vendor.sh",
+    "test:plugin": "claude plugin validate packages/adapter-claude-code && claude plugin test packages/adapter-claude-code"
   },
   "repository": {
     "type": "git",
@@ -26,8 +30,10 @@
   },
   "homepage": "https://github.com/frankbria/ralph-claude-code#readme",
   "devDependencies": {
+    "@types/node": "^22.20.7",
     "bats": "^1.12.0",
     "bats-assert": "^2.2.0",
-    "bats-support": "^0.3.0"
+    "bats-support": "^0.3.0",
+    "typescript": "^5.9.3"
   }
 }
