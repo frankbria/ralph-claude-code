@@ -1,4 +1,5 @@
 import type { GoalState, GoalStatus, IO } from '../../context-packet/src/index.ts'
+import { updateFile } from './store.ts'
 
 export const GOAL_FILE = '.ralph/goal.json'
 
@@ -33,20 +34,24 @@ const isRecord = (g: unknown): g is GoalRecord =>
   Number.isInteger((g as GoalRecord).rotations) &&
   (g as GoalRecord).rotations >= 0
 
+/** goal.json text as a GoalFile, or undefined when it can't be read as one. */
+function decode(text: string): GoalFile | undefined {
+  try {
+    const parsed = JSON.parse(text) as Partial<GoalFile> | null
+    const goals = parsed?.goals
+    if (parsed?.version !== 1 || !goals || typeof goals !== 'object' || Array.isArray(goals)) return undefined
+    return { version: 1, goals: Object.fromEntries(Object.entries(goals).filter(([, g]) => isRecord(g))) }
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Parses goal.json text. Anything unreadable (bad JSON, another schema
  * version) reads as no goals, and a malformed entry is dropped; never throws.
  */
 export function parseGoals(text: string | undefined): GoalFile {
-  if (!text) return empty()
-  try {
-    const parsed = JSON.parse(text) as Partial<GoalFile> | null
-    const goals = parsed?.goals
-    if (parsed?.version !== 1 || !goals || typeof goals !== 'object' || Array.isArray(goals)) return empty()
-    return { version: 1, goals: Object.fromEntries(Object.entries(goals).filter(([, g]) => isRecord(g))) }
-  } catch {
-    return empty()
-  }
+  return (text && decode(text)) || empty()
 }
 
 /** The goals on record; a file that can't be read (even for permissions) reads as none. */
@@ -59,4 +64,18 @@ export async function goalFor(io: IO, key: string): Promise<GoalRecord | undefin
   const { goals } = await readGoals(io)
   // Own entries only: 'constructor' or '__proto__' must not read Object's.
   return Object.hasOwn(goals, key) ? goals[key] : undefined
+}
+
+/**
+ * Changes goal.json with compare-and-swap, so a concurrent session's change
+ * is never lost: `change` edits the file in place and returns whether to
+ * write; it may run again when another writer got there first. A file that
+ * exists but can't be read as goals is never overwritten.
+ */
+export async function updateGoals(io: IO, change: (file: GoalFile) => boolean): Promise<void> {
+  await updateFile(io, GOAL_FILE, text => {
+    const file = text?.trim() ? decode(text) : empty()
+    if (!file) throw new Error(`${GOAL_FILE} is unreadable (bad JSON or another schema version); not overwriting it`)
+    return change(file) ? `${JSON.stringify(file, null, 2)}\n` : undefined
+  })
 }

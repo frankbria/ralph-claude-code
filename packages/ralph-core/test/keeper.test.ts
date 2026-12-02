@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { EVENTS_FILE, GOAL_FILE, goalFor, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
+import { memoryIO } from './memory-io.ts'
+
+const S1 = 'claude-code:s1'
+const S2 = 'claude-code:s2'
+
+test('/goal X records an active goal under the session key and logs it', async () => {
+  const { io } = memoryIO()
+
+  const goal = await onGoalCommand(io, S1, 's1', '  all tests in test/auth pass ')
+
+  const expected = {
+    sessionId: 's1',
+    condition: 'all tests in test/auth pass',
+    state: 'active',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+    rotations: 0,
+  }
+  assert.deepEqual(goal, expected)
+  assert.deepEqual(await goalFor(io, S1), expected)
+  assert.deepEqual(await readEvents(io), [
+    { t: '2026-12-01T00:00:00.000Z', event: 'captured', key: S1, condition: 'all tests in test/auth pass' },
+  ])
+})
+
+test('/goal clear marks the goal cleared; a cleared goal is not cleared twice', async () => {
+  const { io } = memoryIO()
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  assert.equal((await onGoalCommand(io, S1, 's1', 'clear'))?.state, 'cleared')
+  await onGoalCommand(io, S1, 's1', 'clear')
+
+  assert.equal((await goalFor(io, S1))?.state, 'cleared')
+  assert.deepEqual((await readEvents(io)).map(e => e.event), ['captured', 'cleared'])
+})
+
+test('/goal clear leaves a met goal met', async () => {
+  const { io } = memoryIO()
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+  await updateGoals(io, file => ((file.goals[S1] = { ...file.goals[S1]!, state: 'met' }), true))
+
+  assert.equal((await onGoalCommand(io, S1, 's1', 'clear'))?.state, 'met')
+  assert.deepEqual((await readEvents(io)).map(e => e.event), ['captured'])
+})
+
+test('/goal clear with no goal recorded changes nothing', async () => {
+  const { io, files } = memoryIO()
+
+  assert.equal(await onGoalCommand(io, S1, 's1', 'clear'), undefined)
+  assert.equal(files.size, 0)
+})
+
+test('a bare /goal (show the goal) changes nothing', async () => {
+  const { io } = memoryIO()
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  assert.equal((await onGoalCommand(io, S1, 's1', '   '))?.condition, 'tests pass')
+  assert.equal((await readEvents(io)).length, 1)
+})
+
+test('the same condition again keeps the goal; a new one replaces it with a fresh record', async () => {
+  let now = 0
+  const { io } = memoryIO({}, () => `2026-12-01T00:00:0${now++}.000Z`)
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+  assert.equal((await goalFor(io, S1))?.createdAt, '2026-12-01T00:00:00.000Z')
+
+  await onGoalCommand(io, S1, 's1', 'docs build')
+
+  const goal = await goalFor(io, S1)
+  assert.equal(goal?.condition, 'docs build')
+  assert.equal(goal?.state, 'active')
+  assert.notEqual(goal?.createdAt, '2026-12-01T00:00:00.000Z')
+  const events = await readEvents(io)
+  assert.deepEqual(events.map(e => e.event), ['captured', 'captured'])
+  assert.equal(events[1]?.replaced, 'tests pass')
+})
+
+test('a cleared goal set again becomes active', async () => {
+  const { io } = memoryIO()
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+  await onGoalCommand(io, S1, 's1', 'clear')
+
+  assert.equal((await onGoalCommand(io, S1, 's1', 'tests pass'))?.state, 'active')
+})
+
+test('two concurrent sessions in one repo keep separate goals (no lost update)', async () => {
+  const { io } = memoryIO()
+
+  // Both read goal.json before either writes; the loser's write misses and retries.
+  await Promise.all([onGoalCommand(io, S1, 's1', 'session one goal'), onGoalCommand(io, S2, 's2', 'session two goal')])
+  await Promise.all([onGoalCommand(io, S1, 's1', 'clear'), onGoalCommand(io, S2, 's2', 'session two, revised')])
+
+  assert.equal((await goalFor(io, S1))?.state, 'cleared')
+  assert.equal((await goalFor(io, S1))?.condition, 'session one goal')
+  assert.equal((await goalFor(io, S2))?.condition, 'session two, revised')
+  assert.equal((await readEvents(io)).length, 4)
+})
+
+test('an unreadable goal.json is never overwritten', async () => {
+  const { io, text } = memoryIO({ [GOAL_FILE]: '{"version":2,"goals":{}}' })
+
+  await assert.rejects(onGoalCommand(io, S1, 's1', 'tests pass'), /goal\.json.*not overwriting/)
+  assert.equal(text(GOAL_FILE), '{"version":2,"goals":{}}')
+})
+
+test('a write that keeps missing gives up instead of looping', async () => {
+  const { io } = memoryIO()
+  const stubborn = { ...io, write: async () => false }
+
+  await assert.rejects(onGoalCommand(stubborn, S1, 's1', 'tests pass'), /kept changing/)
+})
+
+test('events.jsonl is appended, never rewritten, and a damaged line is skipped on read', async () => {
+  const { io, text } = memoryIO({ [EVENTS_FILE]: '{"t":"x","event":"old"}\nnot json\n' })
+
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  assert.match(text(EVENTS_FILE) ?? '', /^\{"t":"x","event":"old"\}\nnot json\n\{.*"captured".*\}\n$/)
+  assert.deepEqual((await readEvents(io)).map(e => e.event), ['old', 'captured'])
+})

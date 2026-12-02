@@ -24,10 +24,25 @@ Private, not published.
   read permission) reads as no goals, and an entry without a string
   `condition`/`state` and an integer `rotations` is dropped; reading never
   throws.
+- **Writes** (`updateGoals`, `updateFile`): compare-and-swap through
+  `IO.write`'s `ifVersion`, re-reading whenever another writer moved the file
+  first (20 attempts, then an error), so concurrent sessions never drop each
+  other's change. A `goal.json` that exists but can't be read as goals is
+  never overwritten: the write throws instead.
+- **Goal Keeper** (`onGoalCommand(io, key, sessionId, args)`): `/goal
+  <condition>` starts an `active` goal (the same condition while it is
+  `active` or `paused` keeps the running record; another condition replaces
+  it with a fresh one), `/goal clear` marks it `cleared` (a `met` or
+  `cleared` goal is left as is), a bare `/goal` changes nothing.
+- **Event log** `.ralph/events.jsonl`: one JSON object per line, `{ t, event,
+  key, … }`, appended for every change (`captured` with `condition` and
+  `replaced` when it replaced another; `cleared`; the adapter's `failed`).
+  Earlier lines are kept verbatim; `readEvents` skips a damaged line.
 - **Display**: `display()` turns control characters into `?`; every report
   passes goal text through it, since `.ralph/` may be committed.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
-  `readGoals`, `goalFor`, `statusReport`, `display`.
+  `readGoals`, `goalFor`, `updateGoals`, `onGoalCommand`, `updateFile`,
+  `EVENTS_FILE`, `appendEvent`, `readEvents`, `statusReport`, `display`.
 
 ## Tests
 

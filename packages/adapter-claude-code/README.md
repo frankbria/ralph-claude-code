@@ -12,9 +12,11 @@ What the plugin hooks and does in a session:
 | Event | What Ralph does |
 |---|---|
 | `session.start` | registers the `/ralph` command |
+| `command.run` on `goal` | records what `/goal` did in `.ralph/goal.json` under `claude-code:<sessionId>` (a condition → `active`, `clear` → `cleared`, bare `/goal` → nothing) and appends the change to `.ralph/events.jsonl`, **before** the native `/goal` runs. A failure (e.g. an unreadable `goal.json`, which is never overwritten) is toasted and logged as `failed`; the native `/goal` runs regardless |
 | `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): prints this session's goal from `.ralph/goal.json`, or that there is none |
 
-It reads files only under `.ralph/` through `$.fs`, makes no network calls,
+It reads and writes files only under `.ralph/` through `$.fs` (writes are
+compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls,
 runs no processes and never approves a tool call (vision §8).
 
 ## Run it
