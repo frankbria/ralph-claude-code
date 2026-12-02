@@ -38,9 +38,21 @@ Private, not published.
   `active` or `paused` keeps the running record; another condition replaces
   it with a fresh one), `/goal clear` marks it `cleared` (a `met` or
   `cleared` goal is left as is), a bare `/goal` changes nothing.
+- **Restore after /clear** (`carryGoalAcrossClear(io, fromKey, to, native)`):
+  `native` is what the old session's transcript last said about its goal
+  (`nativeGoalFromTranscript`, reading the native `/goal`'s private
+  `goal_status` records; `scanNativeGoal` reads a transcript back from the end in
+  overlapping 1 MiB steps, at most 64 MiB, so a verdict far behind later work
+  still counts; `none` = unknown). Conditions compare whitespace-insensitively. Shown `met`/`cleared` (for this
+  condition, or with none named) → the record is marked so and stays under
+  the old key. Otherwise an `active` record moves to the new key with its
+  history (`createdAt`, `rotations`) and is returned for the caller to
+  re-arm. A record already `met`/`cleared` is never returned.
 - **Event log** `.ralph/events.jsonl`: one JSON object per line, `{ t, event,
   key, … }`, appended for every change (`captured` with `condition` and
-  `replaced` when it replaced another; `cleared`; the adapter's `failed`).
+  `replaced` when it replaced another; `cleared`; `met`/`cleared` with `via:
+  "transcript"`; `carried` with `from`; the adapter's `rearmed`,
+  `compacted` and `failed`).
   Earlier lines are kept verbatim (a line cut by a crash gets its newline
   back first); `readEvents` skips a damaged line or one that isn't an event.
   Past `EVENTS_MAX_CHARS` (512 Ki UTF-16 units, under `$.fs.read`'s 4 MiB)
@@ -56,7 +68,8 @@ Private, not published.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
   `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `MAX_RUNNING_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
-  `readEvents`, `statusReport`, `display`.
+  `readEvents`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
+  `scanNativeGoal`, `statusReport`, `display`.
 
 ## Tests
 

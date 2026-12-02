@@ -1,7 +1,7 @@
 // The engine beneath the plugin in harness tests: an in-memory file system
 // (with $.fs's version contract) and fixed session facts.
 import type { CommandRunInput, On } from 'claude-code'
-import { mock } from 'claude-code/testing'
+import { mock, type MockClock } from 'claude-code/testing'
 
 export const files = new Map<string, { text: string; version: number }>()
 let nextVersion = 1
@@ -10,18 +10,21 @@ export const session = { id: 's1' }
 export const registered: string[] = []
 /** Slash commands that reached the engine beneath the plugin (`name args`). */
 export const ran: string[] = []
+/** Switches a test flips: `refuse` names a command the engine then refuses. */
+export const engine: { refuse?: string } = {}
 /** Toasts the plugin raised. */
 export const toasts: string[] = []
 
 // The engine hands fs hooks absolute paths; tests name files from the repo root.
 const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : path)
 
-export function world(on: On, seed: Record<string, string> = {}) {
+export function world(on: On, seed: Record<string, string> = {}): MockClock {
   files.clear()
   session.id = 's1'
   registered.length = 0
   ran.length = 0
   toasts.length = 0
+  engine.refuse = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(rel(e.path)) }))
@@ -33,7 +36,9 @@ export function world(on: On, seed: Record<string, string> = {}) {
   on('fs.read', (_, e) => {
     const f = files.get(rel(e.path))
     if (!f) throw new Error(`ENOENT: ${e.path}`)
-    return { value: f.text }
+    // Ranged reads as $.fs does them (the test texts are ASCII, so chars = bytes).
+    const offset = e.offset ?? 0
+    return { value: f.text.slice(offset, e.length === undefined ? undefined : offset + e.length) }
   })
   on('fs.write', (_, e) => {
     const current = files.get(rel(e.path))?.version ?? 0
@@ -49,9 +54,24 @@ export function world(on: On, seed: Record<string, string> = {}) {
   })
   on('command.register', (_, e) => (registered.push(e.name), { value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.run', (_, e) => (ran.push(`${e.command} ${e.args}`.trim()), { text: '' }))
+  on('command.run', (_, e) => {
+    if (engine.refuse === e.command) throw new Error('a turn is running')
+    ran.push(`${e.command} ${e.args}`.trim())
+    return { text: '' }
+  })
   on('ui.toast', (_, e) => (toasts.push(e.text), { value: undefined }))
+  on('session.info', () => ({ value: { transcriptPath: transcriptOf(session.id) } }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.SessionStart', () => ({}))
+  return mock.clock(on)
 }
+
+/** Where a session's transcript lives in the test world. */
+export const transcriptOf = (id: string) => `/t/${id}.jsonl`
+
+/** A transcript line as the native /goal writes it (Claude Code 2.1.333). */
+export const goalStatus = (condition: string, status: { met: boolean; sentinel?: boolean }) =>
+  JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', condition, ...status } })
 
 /** The session's goal.json, parsed; the events logged so far. */
 export const goals = () => JSON.parse(files.get('.ralph/goal.json')?.text ?? '{"goals":{}}').goals as Record<string, { condition: string; state: string; sessionId: string }>
