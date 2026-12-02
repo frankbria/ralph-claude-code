@@ -14,6 +14,8 @@ import { appendEvent, type RalphEvent } from './store.ts'
 export async function onGoalCommand(io: IO, key: string, sessionId: string, args: string): Promise<GoalRecord | undefined> {
   const arg = args.trim()
   if (!arg) return goalFor(io, key)
+  // shortcut: `clear` is the only /goal subcommand seen on 2.1.332/333 (M0
+  // U1); any other word is taken as a condition. Add new ones here.
   let goal: GoalRecord | undefined
   let event: Omit<RalphEvent, 't'> | undefined
   await updateGoals(io, file => {
@@ -33,6 +35,10 @@ export async function onGoalCommand(io: IO, key: string, sessionId: string, args
     file.goals[key] = goal
     return true
   })
-  if (event) await appendEvent(io, event)
+  // goal.json is the record and this log its trail: two files can't change
+  // in one step, so a failed append is reported as just that.
+  if (event) await appendEvent(io, event).catch(err => {
+    throw new Error(`the goal was recorded, but its ${event?.event} event was not logged: ${String(err)}`)
+  })
   return goal
 }

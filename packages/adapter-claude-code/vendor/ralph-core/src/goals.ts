@@ -34,16 +34,25 @@ const isRecord = (g: unknown): g is GoalRecord =>
   Number.isInteger((g as GoalRecord).rotations) &&
   (g as GoalRecord).rotations >= 0
 
-/** goal.json text as a GoalFile, or undefined when it can't be read as one. */
-function decode(text: string): GoalFile | undefined {
+/** goal.json's entries as stored, or undefined when it can't be read as a goal file. */
+function decodeRaw(text: string): Record<string, unknown> | undefined {
   try {
-    const parsed = JSON.parse(text) as Partial<GoalFile> | null
+    const parsed = JSON.parse(text) as { version?: unknown; goals?: unknown } | null
     const goals = parsed?.goals
     if (parsed?.version !== 1 || !goals || typeof goals !== 'object' || Array.isArray(goals)) return undefined
-    return { version: 1, goals: Object.fromEntries(Object.entries(goals).filter(([, g]) => isRecord(g))) }
+    return goals as Record<string, unknown>
   } catch {
     return undefined
   }
+}
+
+/** The well-formed entries only. */
+const valid = (raw: Record<string, unknown>): Record<string, GoalRecord> =>
+  Object.fromEntries(Object.entries(raw).filter(([, g]) => isRecord(g))) as Record<string, GoalRecord>
+
+function decode(text: string): GoalFile | undefined {
+  const raw = decodeRaw(text)
+  return raw && { version: 1, goals: valid(raw) }
 }
 
 /**
@@ -68,14 +77,20 @@ export async function goalFor(io: IO, key: string): Promise<GoalRecord | undefin
 
 /**
  * Changes goal.json with compare-and-swap, so a concurrent session's change
- * is never lost: `change` edits the file in place and returns whether to
- * write; it may run again when another writer got there first. A file that
+ * is never lost: `change` edits the well-formed goals in place and returns
+ * whether to write; it may run again when another writer got there first.
+ * Entries Ralph can't read are written back untouched, and a file that
  * exists but can't be read as goals is never overwritten.
  */
 export async function updateGoals(io: IO, change: (file: GoalFile) => boolean): Promise<void> {
   await updateFile(io, GOAL_FILE, text => {
-    const file = text?.trim() ? decode(text) : empty()
-    if (!file) throw new Error(`${GOAL_FILE} is unreadable (bad JSON or another schema version); not overwriting it`)
-    return change(file) ? `${JSON.stringify(file, null, 2)}\n` : undefined
+    const raw = text?.trim() ? decodeRaw(text) : {}
+    if (!raw) throw new Error(`${GOAL_FILE} is unreadable (bad JSON or another schema version); not overwriting it`)
+    const file: GoalFile = { version: 1, goals: valid(raw) }
+    const before = Object.keys(file.goals)
+    if (!change(file)) return undefined
+    const goals = { ...raw }
+    for (const key of before) if (!(key in file.goals)) delete goals[key]
+    return `${JSON.stringify({ version: 1, goals: { ...goals, ...file.goals } }, null, 2)}\n`
   })
 }

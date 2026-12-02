@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { EVENTS_FILE, GOAL_FILE, goalFor, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
+import { EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const S1 = 'claude-code:s1'
@@ -122,4 +122,43 @@ test('events.jsonl is appended, never rewritten, and a damaged line is skipped o
 
   assert.match(text(EVENTS_FILE) ?? '', /^\{"t":"x","event":"old"\}\nnot json\n\{.*"captured".*\}\n$/)
   assert.deepEqual((await readEvents(io)).map(e => e.event), ['old', 'captured'])
+})
+
+test('another session entry Ralph cannot read survives every write', async () => {
+  const odd = { condition: 'hand edited', state: 'active', rotations: null }
+  const { io, text } = memoryIO({ [GOAL_FILE]: JSON.stringify({ version: 1, goals: { 'claude-code:other': odd } }) })
+
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+  await onGoalCommand(io, S1, 's1', 'clear')
+
+  const goals = JSON.parse(text(GOAL_FILE) ?? '').goals
+  assert.deepEqual(goals['claude-code:other'], odd)
+  assert.equal(goals[S1].state, 'cleared')
+})
+
+test('a goal moved out of its key is removed, not resurrected from the raw file', async () => {
+  const { io, text } = memoryIO()
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  await updateGoals(io, file => (delete file.goals[S1], true))
+
+  assert.deepEqual(JSON.parse(text(GOAL_FILE) ?? '').goals, {})
+})
+
+test('a full events.jsonl moves to events.1.jsonl and the log starts again', async () => {
+  const full = `${'{"t":"x","event":"old"}\n'.repeat(Math.ceil(EVENTS_MAX_CHARS / 24))}`
+  const { io, text } = memoryIO({ [EVENTS_FILE]: full })
+
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  assert.equal(text(EVENTS_ARCHIVE), full)
+  assert.deepEqual((await readEvents(io)).map(e => e.event), ['captured'])
+})
+
+test('a goal recorded whose event cannot be logged says exactly that', async () => {
+  const { io, text } = memoryIO()
+  const noLog = { ...io, write: (path: string, t: string, o?: { ifVersion?: number }) => (path === EVENTS_FILE ? Promise.reject(new Error('disk full')) : io.write(path, t, o)) }
+
+  await assert.rejects(onGoalCommand(noLog, S1, 's1', 'tests pass'), /goal was recorded, but its captured event was not logged: Error: disk full/)
+  assert.equal(JSON.parse(text(GOAL_FILE) ?? '').goals[S1].condition, 'tests pass')
 })

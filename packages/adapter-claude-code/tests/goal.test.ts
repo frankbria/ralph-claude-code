@@ -52,3 +52,13 @@ test('a goal.json Ralph cannot read is left alone, the failure logged, and /goal
   expect(toasts[0]).toContain('could not record the goal')
   expect(ran).toEqual(['goal tests pass'])
 })
+
+test('when the session id is unavailable the failure is logged and /goal still runs', async ($, on) => {
+  world(on)
+  session.id = 'unavailable'
+
+  await $.command.run(slash('goal', 'tests pass'))
+
+  expect(events()).toEqual([expect.objectContaining({ event: 'failed', during: 'goal' })])
+  expect(ran).toEqual(['goal tests pass'])
+})

@@ -42,7 +42,11 @@ export function world(on: On, seed: Record<string, string> = {}) {
     files.set(rel(e.path), { text: e.text, version })
     return { value: e.ifVersion === undefined ? undefined : { isSet: true, version } }
   })
-  on('session.id', () => ({ value: session.id }))
+  on('session.id', () => {
+    // A test sets the id to 'unavailable' to make the engine refuse it.
+    if (session.id === 'unavailable') throw new Error('no session yet')
+    return { value: session.id }
+  })
   on('command.register', (_, e) => (registered.push(e.name), { value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.run', (_, e) => (ran.push(`${e.command} ${e.args}`.trim()), { text: '' }))
@@ -52,7 +56,7 @@ export function world(on: On, seed: Record<string, string> = {}) {
 /** The session's goal.json, parsed; the events logged so far. */
 export const goals = () => JSON.parse(files.get('.ralph/goal.json')?.text ?? '{"goals":{}}').goals as Record<string, { condition: string; state: string; sessionId: string }>
 export const events = () =>
-  (files.get('.ralph/events.jsonl')?.text ?? '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { event: string; key?: string })
+  (files.get('.ralph/events.jsonl')?.text ?? '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { event: string; key?: string; during?: string })
 
 export const ralph = (args: string): CommandRunInput => slash('ralph', args)
 

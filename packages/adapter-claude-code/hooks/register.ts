@@ -19,9 +19,10 @@ export const register: Register = on => {
   // before the native /goal runs; a failure here never blocks it.
   on('command.run', { command: 'goal' }, async ($, e, next) => {
     const io = engineIO($)
-    const sessionId = await $.session.id()
-    const key = sessionKey(AGENT, sessionId)
+    let key: string | undefined
     try {
+      const sessionId = await $.session.id()
+      key = sessionKey(AGENT, sessionId)
       await onGoalCommand(io, key, sessionId, e.args)
     } catch (err) {
       $.ui.toast(`ralph: could not record the goal: ${String(err)}`)

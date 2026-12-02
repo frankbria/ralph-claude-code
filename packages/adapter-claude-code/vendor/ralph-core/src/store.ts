@@ -8,10 +8,14 @@ const MAX_TRIES = 20
  * text (undefined when absent) and returns the new text, or undefined to
  * write nothing.
  */
-export async function updateFile(io: IO, path: string, change: (text: string | undefined) => string | undefined): Promise<void> {
+export async function updateFile(
+  io: IO,
+  path: string,
+  change: (text: string | undefined) => string | undefined | Promise<string | undefined>,
+): Promise<void> {
   for (let i = 0; i < MAX_TRIES; i++) {
     const current = await io.read(path)
-    const next = change(current?.text)
+    const next = await change(current?.text)
     if (next === undefined) return
     if (await io.write(path, next, { ifVersion: current?.version ?? 0 })) return
   }
@@ -29,13 +33,28 @@ export interface RalphEvent {
   [field: string]: unknown
 }
 
-/** Appends one event to events.jsonl (append-only: earlier lines are kept verbatim). */
+/** Where events.jsonl goes once it is full (one archive, replaced each time). */
+export const EVENTS_ARCHIVE = '.ralph/events.1.jsonl'
+/**
+ * The most events.jsonl grows to before it is archived, in UTF-16 units:
+ * at most 1.5 MiB of UTF-8, well under the 4 MiB `$.fs.read` accepts.
+ */
+export const EVENTS_MAX_CHARS = 512 * 1024
+
+/**
+ * Appends one event to events.jsonl; earlier lines are kept verbatim. $.fs
+ * has no append, so this is read-modify-write with compare-and-swap. A full
+ * file moves to events.1.jsonl first and the log starts again.
+ */
 export async function appendEvent(io: IO, event: Omit<RalphEvent, 't'>): Promise<void> {
   const line = `${JSON.stringify({ t: io.now(), ...event })}\n`
-  // shortcut: append is read-modify-write ($.fs has no append) and $.fs.read
-  // caps a read at 4 MiB; M1 logs a few lines per goal. Rotate the file
-  // before M2's per-rotation events make it grow.
-  await updateFile(io, EVENTS_FILE, text => (text ?? '') + line)
+  await updateFile(io, EVENTS_FILE, async text => {
+    if (!text || text.length + line.length <= EVENTS_MAX_CHARS) return (text ?? '') + line
+    // Archived before the log restarts, so a crash can't lose the full log;
+    // a retry after a lost race archives the newer text it re-read.
+    await io.write(EVENTS_ARCHIVE, text)
+    return line
+  })
 }
 
 /** The events logged so far; a damaged line is skipped. */
