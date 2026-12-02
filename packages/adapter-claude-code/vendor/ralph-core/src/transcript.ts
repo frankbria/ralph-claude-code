@@ -71,3 +71,15 @@ export async function scanNativeGoal(size: number, read: (offset: number, length
   }
   return { state: 'none' }
 }
+
+/** Conditions compared as text, whatever whitespace each side kept. */
+const sameCondition = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
+
+/**
+ * How the native goal ended, when the transcript shows this goal (the same
+ * condition, or a record naming none) met or cleared; otherwise undefined.
+ */
+export function nativeEnding(native: NativeGoal, condition: string): 'met' | 'cleared' | undefined {
+  if (native.state !== 'met' && native.state !== 'cleared') return undefined
+  return native.condition === undefined || sameCondition(native.condition, condition) ? native.state : undefined
+}

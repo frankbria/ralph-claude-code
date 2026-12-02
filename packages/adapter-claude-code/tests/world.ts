@@ -12,6 +12,10 @@ export const registered: string[] = []
 export const ran: string[] = []
 /** Switches a test flips: `refuse` names a command the engine then refuses. */
 export const engine: { refuse?: string } = {}
+/** The status line the plugin pinned last (undefined: none). */
+export const statusLines: (string | undefined)[] = []
+/** Context use as `$.session.usage()` answers it; a test moves it. */
+export const context: { tokens?: number; window: number } = { tokens: 212_000, window: 1_000_000 }
 /** Toasts the plugin raised. */
 export const toasts: string[] = []
 
@@ -24,6 +28,9 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   registered.length = 0
   ran.length = 0
   toasts.length = 0
+  statusLines.length = 0
+  context.tokens = 212_000
+  context.window = 1_000_000
   engine.refuse = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
@@ -63,8 +70,14 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   on('session.info', () => ({ value: { transcriptPath: transcriptOf(session.id) } }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('classic.SessionStart', () => ({}))
+  on('ui.status', (_, e) => (statusLines.push(e.text), { value: undefined }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { ...context }, rateLimits: [] } }))
+  on('turn.complete', () => ({ text: '' }))
   return mock.clock(on)
 }
+
+/** A main-thread turn ending cleanly. */
+export const turnEnd = { answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
 
 /** Where a session's transcript lives in the test world. */
 export const transcriptOf = (id: string) => `/t/${id}.jsonl`

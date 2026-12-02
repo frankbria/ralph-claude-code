@@ -139,7 +139,7 @@ Ralph is an implementation of the Geoffrey Huntley's technique for Claude Code t
 </details>
 
 ### In Progress
-- **The `/goal` companion plugin** ([vision](docs/vision.md), [ADR 0003](docs/adr/0003-rotation-strategy.md)) in [`packages/`](packages): `context-packet` (the shared `IO` and provider contract), `ralph-core` (agent-independent logic), `adapter-claude-code` (the Claude Code plugin `ralph`) and `cli`. Milestone M1 (goal persistence) is under way; try it with `claude --plugin-dir packages/adapter-claude-code`, then `/ralph status`. Not published yet.
+- **The `/goal` companion plugin** ([vision](docs/vision.md), [ADR 0003](docs/adr/0003-rotation-strategy.md)) in [`packages/`](packages): `context-packet` (the shared `IO` and provider contract), `ralph-core` (agent-independent logic), `adapter-claude-code` (the Claude Code plugin `ralph`) and `cli`. Milestone M1 (goal persistence) is under way; try it with `claude --plugin-dir packages/adapter-claude-code`: set a `/goal`, and Ralph keeps it across a manual `/clear` (re-armed automatically unless it was met or cleared), shows `ralph: goal active · ctx 212K/1M · rotation 0` under the prompt, and answers `/ralph status`, `/ralph pause` and `/ralph resume`. Not published yet.
 - Expanding test coverage
 - [Automated badge updates](#138)
 - [Multi-provider agent abstraction](docs/adr/0001-multi-provider-agent-abstraction.md) — decoupling Ralph from `claude` so any headless coding CLI (Codex, Gemini, OpenCode, Droid, Kilocode, Copilot) can drive the loop ([`multi-provider`](https://github.com/frankbria/ralph-claude-code/labels/multi-provider) epic; see also the [agent adapter contract](docs/adr/0002-agent-adapter-contract.md))

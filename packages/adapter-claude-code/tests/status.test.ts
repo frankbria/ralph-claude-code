@@ -56,5 +56,5 @@ test('an unknown subcommand prints usage', async ($, on) => {
   const { text } = await $.command.run(ralph('frobnicate'))
 
   expect(text).toContain('unknown subcommand "frobnicate"')
-  expect(text).toContain('usage: /ralph status')
+  expect(text).toContain('usage: /ralph status | pause | resume')
 })

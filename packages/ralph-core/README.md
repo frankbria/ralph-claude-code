@@ -48,10 +48,18 @@ Private, not published.
   the old key. Otherwise an `active` record moves to the new key with its
   history (`createdAt`, `rotations`) and is returned for the caller to
   re-arm. A record already `met`/`cleared` is never returned.
+- **Pause / resume / settle** (`pauseGoal`, `resumeGoal`, `settleGoal`):
+  `active` ⇄ `paused` (logged `paused`/`resumed`); a paused goal carried across
+  `/clear` is marked `rearmOnResume`, and `resumeGoal` returns `rearm: true`
+  for it. `settleGoal` marks an `active`/`paused` goal `met`/`cleared` when the
+  transcript says so (`nativeEnding`, whitespace-insensitive condition match).
+- **Status** (`statusReport(goal, usage?)`, `statusLine(goal, usage)`,
+  `formatTokens`): `/ralph status` text and the status line
+  `ralph: goal active · ctx 212K/1M · rotation 3` (undefined without a goal).
 - **Event log** `.ralph/events.jsonl`: one JSON object per line, `{ t, event,
   key, … }`, appended for every change (`captured` with `condition` and
   `replaced` when it replaced another; `cleared`; `met`/`cleared` with `via:
-  "transcript"`; `carried` with `from`; the adapter's `rearmed`,
+  "transcript"`; `carried` with `from`; `paused`, `resumed`; the adapter's `rearmed`,
   `compacted` and `failed`).
   Earlier lines are kept verbatim (a line cut by a crash gets its newline
   back first); `readEvents` skips a damaged line or one that isn't an event.
@@ -69,7 +77,8 @@ Private, not published.
   `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `MAX_RUNNING_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
   `readEvents`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
-  `scanNativeGoal`, `statusReport`, `display`.
+  `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `settleGoal`,
+  `statusReport`, `statusLine`, `formatTokens`, `display`.
 
 ## Tests
 

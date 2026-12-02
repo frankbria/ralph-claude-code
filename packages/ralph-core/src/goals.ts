@@ -11,6 +11,8 @@ export interface GoalRecord extends GoalState {
   updatedAt: string
   /** Context rotations Ralph has made under this goal. */
   rotations: number
+  /** Paused across a /clear: the native goal is gone, so `/ralph resume` re-arms it. */
+  rearmOnResume?: boolean
 }
 
 export interface GoalFile {
