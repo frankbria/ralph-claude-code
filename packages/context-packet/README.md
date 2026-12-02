@@ -11,7 +11,8 @@ published.
 (vision §10) and needs a note on CodeFRAME compatibility.
 
 - **`IO`**: the only way core code reaches the outside world. Paths are
-  relative to the repository root.
+  relative to the project directory: the directory the session (or CLI
+  command) runs in, where `.ralph/` lives, as for Ralph Classic.
   - `read(path)` → `{ text, version }`, or `null` when the file is absent.
   - `write(path, text, { ifVersion? })` → `true` when written. With
     `ifVersion` it writes only while the file stands at that version (`0`:

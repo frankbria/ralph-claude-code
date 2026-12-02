@@ -20,9 +20,14 @@ Private, not published.
 
   Goals are keyed by `<agent>:<sessionId>` (`sessionKey`), never by
   directory or terminal, so concurrent sessions in one repo never share a
-  goal. A missing or unreadable file reads as no goals; it never throws.
+  goal. A missing or unreadable file (bad JSON, another schema version, no
+  read permission) reads as no goals, and an entry without a string
+  `condition`/`state` and an integer `rotations` is dropped; reading never
+  throws.
+- **Display**: `display()` turns control characters into `?`; every report
+  passes goal text through it, since `.ralph/` may be committed.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
-  `readGoals`, `goalFor`, `statusReport`.
+  `readGoals`, `goalFor`, `statusReport`, `display`.
 
 ## Tests
 

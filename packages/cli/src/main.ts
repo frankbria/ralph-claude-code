@@ -4,7 +4,7 @@
 import { pathToFileURL } from 'node:url'
 
 import type { IO } from '../../context-packet/src/index.ts'
-import { readGoals } from '../../ralph-core/src/index.ts'
+import { display, readGoals } from '../../ralph-core/src/index.ts'
 import { nodeIO } from './node-io.ts'
 
 const USAGE = 'usage: ralph status [repo]'
@@ -14,7 +14,7 @@ export async function run(args: string[], io: (root: string) => IO = nodeIO): Pr
   const [command = 'status', root = '.'] = args
   if (command !== 'status') return { out: `ralph: unknown command "${command}"\n${USAGE}`, code: 2 }
   const { goals } = await readGoals(io(root))
-  const rows = Object.entries(goals).map(([key, g]) => `${key}  ${g.state}  rotations ${g.rotations}  ${g.condition}`)
+  const rows = Object.entries(goals).map(([key, g]) => display(`${key}  ${g.state}  rotations ${g.rotations}  ${g.condition}`))
   return { out: rows.length ? rows.join('\n') : 'ralph: no goals recorded', code: 0 }
 }
 

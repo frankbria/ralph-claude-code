@@ -15,7 +15,8 @@ export interface FileVersion {
 /**
  * Everything Ralph's core does outside its own memory goes through this.
  * The Claude Code mod implements it with `$.fs`; a CLI or a test with Node or
- * an in-memory fake. Paths are relative to the repository root.
+ * an in-memory fake. Paths are relative to the project directory: the
+ * directory the session or command runs in, where `.ralph/` lives.
  */
 export interface IO {
   /** The file's text and version, or null when it is absent. */

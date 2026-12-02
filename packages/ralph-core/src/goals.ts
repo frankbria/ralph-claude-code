@@ -24,7 +24,10 @@ export const sessionKey = (agent: string, sessionId: string): string => `${agent
 const empty = (): GoalFile => ({ version: 1, goals: {} })
 
 const isRecord = (g: unknown): g is GoalRecord =>
-  !!g && typeof (g as GoalRecord).condition === 'string' && typeof (g as GoalRecord).state === 'string'
+  !!g &&
+  typeof (g as GoalRecord).condition === 'string' &&
+  typeof (g as GoalRecord).state === 'string' &&
+  Number.isInteger((g as GoalRecord).rotations)
 
 /**
  * Parses goal.json text. Anything unreadable (bad JSON, another schema
@@ -42,8 +45,10 @@ export function parseGoals(text: string | undefined): GoalFile {
   }
 }
 
+/** The goals on record; a file that can't be read (even for permissions) reads as none. */
 export async function readGoals(io: IO): Promise<GoalFile> {
-  return parseGoals((await io.read(GOAL_FILE))?.text)
+  const file = await io.read(GOAL_FILE).catch(() => null)
+  return parseGoals(file?.text)
 }
 
 export async function goalFor(io: IO, key: string): Promise<GoalRecord | undefined> {

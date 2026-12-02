@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { GOAL_FILE, goalFor, parseGoals, sessionKey, statusReport, type GoalRecord } from '../src/index.ts'
+import { display, GOAL_FILE, goalFor, parseGoals, sessionKey, statusReport, type GoalRecord } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const record: GoalRecord = {
@@ -39,4 +39,23 @@ test('goalFor reads a session goal through IO', async () => {
 test('status reports the goal, its state and rotations, or that there is none', () => {
   assert.equal(statusReport(undefined), 'no goal recorded for this session')
   assert.equal(statusReport(record), 'goal active\ncondition: all tests in test/auth pass\nrotations: 2')
+})
+
+test('an entry without an integer rotations count is dropped', () => {
+  for (const rotations of [undefined, '1', 1.5, { toString: null }]) {
+    const goals = { 'claude-code:s1': { ...record, rotations } }
+    assert.deepEqual(parseGoals(JSON.stringify({ version: 1, goals })).goals, {}, JSON.stringify(rotations) ?? "undefined")
+  }
+})
+
+test('a goal file that cannot be read (e.g. permissions) reads as no goals', async () => {
+  const { io } = memoryIO()
+  const denied = { ...io, read: () => Promise.reject(new Error('EACCES')) }
+  assert.deepEqual(await goalFor(denied, 'claude-code:s1'), undefined)
+})
+
+test('status turns control characters from goal.json into ?', () => {
+  assert.equal(display('a\u001b[2Jb\u0007c\u009bd'), 'a?[2Jb?c?d')
+  const report = statusReport({ ...record, condition: 'x\u001b[2Jy', state: 'active\r' as GoalRecord['state'] })
+  assert.equal(report, 'goal active?\ncondition: x?[2Jy\nrotations: 2')
 })

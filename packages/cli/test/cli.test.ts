@@ -43,6 +43,13 @@ test('status lists every recorded goal', async () => {
   })
 })
 
+test('status prints goal text with control characters as ?', async () => {
+  const root = await repo({
+    'claude-code:s1': { sessionId: 's1', condition: 'x\u001b[2Jy', state: 'active', createdAt: '', updatedAt: '', rotations: 0 },
+  })
+  assert.equal((await run(['status', root])).out, 'claude-code:s1  active  rotations 0  x?[2Jy')
+})
+
 test('status with no goal file, and an unknown command', async () => {
   assert.deepEqual(await run(['status', await repo()]), { out: 'ralph: no goals recorded', code: 0 })
   const bad = await run(['frob'])
