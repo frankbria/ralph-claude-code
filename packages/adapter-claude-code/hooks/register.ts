@@ -51,7 +51,7 @@ async function rearm($: EngineInterface, key: string, condition: string): Promis
     await appendEvent(io, { event: 'rearmed', key, condition }).catch(() => undefined)
   } catch (err) {
     // Refused: the goal still needs arming, so /ralph resume can retry it.
-    if (claimed) await releaseRearm(io, key).catch(() => undefined)
+    if (claimed) await releaseRearm(io, key, condition).catch(() => undefined)
     $.ui.toast(`ralph: could not re-arm the goal (retry with /ralph resume): ${String(err)}`)
     await appendEvent(io, { event: 'failed', key, during: 'rearm', reason: String(err) }).catch(() => undefined)
   }

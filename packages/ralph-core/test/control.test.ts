@@ -78,8 +78,27 @@ test('a goal carried across /clear needs a re-arm that exactly one claim takes',
   assert.equal((await goalFor(io, S2))?.needsRearm, undefined)
   assert.equal((await resumeGoal(io, S2)).rearm, false)
 
-  await releaseRearm(io, S2) // the engine refused it
+  await releaseRearm(io, S2, 'tests pass') // the engine refused it
   assert.equal((await resumeGoal(io, S2)).rearm, true)
+})
+
+test('a refusal never flags a newer goal; a /goal typed by hand clears the flag', async () => {
+  const { io } = await active()
+  const S2 = 'claude-code:s2'
+  await carryGoalAcrossClear(io, S1, { key: S2, sessionId: 's2' }, { state: 'none' })
+  assert.equal(await claimRearm(io, S2, 'tests pass'), true)
+
+  await onGoalCommand(io, S2, 's2', 'a newer goal') // set while the old re-arm was pending
+  await releaseRearm(io, S2, 'tests pass') // the old re-arm was refused
+  assert.equal((await goalFor(io, S2))?.needsRearm, undefined)
+
+  await pauseGoal(io, S2)
+  await carryGoalAcrossClear(io, S2, { key: 'claude-code:s3', sessionId: 's3' }, { state: 'none' })
+  await onGoalCommand(io, 'claude-code:s3', 's3', 'a newer goal') // re-armed by hand
+  const goal = await goalFor(io, 'claude-code:s3')
+  assert.equal(goal?.needsRearm, undefined)
+  assert.equal(goal?.state, 'paused')
+  assert.equal((await readEvents(io)).at(-1)?.via, 'user')
 })
 
 test('a resume whose event cannot be logged still reports the re-arm', async () => {

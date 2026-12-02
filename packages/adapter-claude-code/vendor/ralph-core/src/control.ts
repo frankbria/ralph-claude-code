@@ -69,11 +69,14 @@ export async function claimRearm(io: IO, key: string, condition: string): Promis
   return claimed
 }
 
-/** Marks the goal as still needing a re-arm (the engine refused one). */
-export async function releaseRearm(io: IO, key: string): Promise<void> {
+/**
+ * Marks the goal as still needing a re-arm (the engine refused one), while it
+ * is still the goal with that condition: a newer /goal is never flagged.
+ */
+export async function releaseRearm(io: IO, key: string, condition: string): Promise<void> {
   await updateGoals(io, file => {
     const goal = file.goals[key]
-    if (!goal || (goal.state !== 'active' && goal.state !== 'paused') || goal.needsRearm) return false
+    if (!goal || goal.condition !== condition || (goal.state !== 'active' && goal.state !== 'paused') || goal.needsRearm) return false
     file.goals[key] = { ...goal, needsRearm: true }
     return true
   })

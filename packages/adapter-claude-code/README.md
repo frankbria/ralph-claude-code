@@ -31,7 +31,10 @@ runs no processes and never approves a tool call (vision §8).
 ## Known limits
 
 - A re-arm the engine refuses is toasted and logged as `failed`; the goal
-  keeps `needsRearm`, and `/ralph resume` retries it.
+  keeps `needsRearm`, and `/ralph resume` retries it. A process that dies
+  between claiming the re-arm and running `/goal` loses it: run `/goal
+  <condition>` by hand. A `/ralph pause` in that same instant leaves a native
+  goal running under a `paused` record (pause never touches the native goal).
 - The per-turn settle reads the transcript's last 1 MiB: a verdict followed
   by more than 1 MiB within the same turn shows on the status line only after
   `/ralph status` or `/clear` (full scan).
