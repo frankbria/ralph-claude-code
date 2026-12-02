@@ -33,6 +33,9 @@ runs no processes and never approves a tool call (vision §8).
 - A re-arm the engine refuses (after `/clear`, or on `/ralph resume`) is
   toasted and logged as `failed`, but the record stays `active`: run `/goal
   <condition>` again by hand.
+- A met verdict more than 64 MiB back in the transcript (or one goal record
+  over 1 MiB) reads as unknown at `/clear`; the per-turn settle normally marks
+  the goal met long before that, otherwise Ralph re-arms it from its record.
 - The native goal's own pause (after repeated unmet checks) leaves no
   `goal_status` record (M0 U8), so Ralph still shows it as `active`.
 - The transcript records Ralph reads are private to Claude Code; re-check
