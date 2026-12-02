@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { appendEvent, EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, MAX_ENDED_GOALS, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
+import { appendEvent, EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, MAX_ENDED_GOALS, MAX_RUNNING_GOALS, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const S1 = 'claude-code:s1'
@@ -246,4 +246,24 @@ test('an event appended to a log cut mid-line gets a line of its own', async () 
 test('readEvents skips lines that parse but are not events', async () => {
   const { io } = memoryIO({ [EVENTS_FILE]: 'null\n42\n"x"\n{"t":"x"}\n{"t":"x","event":"ok"}\n' })
   assert.deepEqual((await readEvents(io)).map(e => e.event), ['ok'])
+})
+
+test('goal.json keeps only the newest running goals of sessions long gone', async () => {
+  let n = 0
+  const { io, text } = memoryIO({}, () => `2026-12-01T00:00:${String(n++).padStart(6, '0')}Z`)
+  for (let i = 0; i < MAX_RUNNING_GOALS + 3; i++) await onGoalCommand(io, `claude-code:r${i}`, `r${i}`, 'going')
+
+  const goals = JSON.parse(text(GOAL_FILE) ?? '').goals
+  assert.equal(Object.keys(goals).length, MAX_RUNNING_GOALS)
+  assert.equal(goals['claude-code:r0'], undefined)
+  assert.equal(goals[`claude-code:r${MAX_RUNNING_GOALS + 2}`].state, 'active')
+})
+
+test('pruning survives an updatedAt that is not a string', async () => {
+  const odd = { sessionId: 'x', condition: 'c', state: 'cleared', createdAt: '', updatedAt: { toString: null }, rotations: 0 }
+  const { io } = memoryIO({ [GOAL_FILE]: JSON.stringify({ version: 1, goals: { 'claude-code:x': odd, 'claude-code:y': { ...odd, updatedAt: '2026' } } }) })
+
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  assert.equal((await goalFor(io, S1))?.state, 'active')
 })

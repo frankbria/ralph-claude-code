@@ -29,9 +29,10 @@ Private, not published.
   first (20 attempts, then an error), so concurrent sessions never drop each
   other's change. A `goal.json` that exists but can't be read as goals is
   never overwritten: the write throws instead. An entry Ralph can't read
-  (another session's, hand-edited) is written back untouched. Only the
-  newest `MAX_ENDED_GOALS` (100) `met`/`cleared` goals are kept; running and
-  paused goals are never pruned, and the full history stays in the event log.
+  (another session's, hand-edited) is written back untouched. goal.json keeps
+  the newest 100 `met`/`cleared` goals (`MAX_ENDED_GOALS`) and the newest 100
+  `active`/`paused` ones (`MAX_RUNNING_GOALS`, e.g. of sessions that ended
+  without a `/clear`), by `updatedAt`; the full history stays in the event log.
 - **Goal Keeper** (`onGoalCommand(io, key, sessionId, args)`): `/goal
   <condition>` starts an `active` goal (the same condition while it is
   `active` or `paused` keeps the running record; another condition replaces
@@ -53,7 +54,7 @@ Private, not published.
 - **Display**: `display()` turns control characters into `?`; every report
   passes goal text through it, since `.ralph/` may be committed.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
-  `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `onGoalCommand`, `updateFile`,
+  `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `MAX_RUNNING_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
   `readEvents`, `statusReport`, `display`.
 
