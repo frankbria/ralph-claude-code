@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { nativeGoalFromTranscript } from '../src/index.ts'
+import { nativeGoalFromTranscript, scanNativeGoal, TRANSCRIPT_CHUNK, TRANSCRIPT_SCAN_MAX } from '../src/index.ts'
 
 // Shapes as Claude Code 2.1.333 writes them (live run, 2026-12-02).
 const row = (attachment: object) =>
@@ -31,4 +31,39 @@ test('a line cut by a ranged read is skipped, not fatal', () => {
 
 test('a record without a condition still gives a state', () => {
   assert.deepEqual(read(JSON.stringify({ attachment: { type: 'goal_status', met: true } })), { state: 'met' })
+})
+
+test('the scan reads back from the end until a step holds a goal record', async () => {
+  const pad = (n: number) => `${'{"type":"assistant"}'.padEnd(99, ' ')}\n`.repeat(n)
+  // A verdict, then 2.5 MiB of later work.
+  const text = `${SET}\n${MET}\n${pad(26_000)}`
+  const reads: number[] = []
+  const native = await scanNativeGoal(text.length, async (offset, length) => (reads.push(offset), text.slice(offset, offset + length)))
+
+  assert.deepEqual(native, { state: 'met', condition: 'flag exists' })
+  assert.equal(reads.length, 3)
+  assert.equal(reads[0], text.length - TRANSCRIPT_CHUNK)
+})
+
+test('a record cut by a step boundary is read whole from the overlap', async () => {
+  // The first step starts 19 characters before the end of the MET line, so it
+  // sees only a cut tail; the second step reads the line whole.
+  const text = `${'x'.repeat(100)}\n${MET}\n${'y'.repeat(TRANSCRIPT_CHUNK - 20)}`
+  assert.ok(text.length - TRANSCRIPT_CHUNK > 101 && text.length - TRANSCRIPT_CHUNK < 101 + MET.length)
+  const native = await scanNativeGoal(text.length, async (offset, length) => text.slice(offset, offset + length))
+  assert.equal(native.state, 'met')
+})
+
+test('the scan stops at 64 MiB and at the start of the file', async () => {
+  let reads = 0
+  const none = await scanNativeGoal(TRANSCRIPT_SCAN_MAX * 2, async () => (reads++, 'x'))
+  assert.deepEqual(none, { state: 'none' })
+  assert.equal(reads, TRANSCRIPT_SCAN_MAX / TRANSCRIPT_CHUNK)
+  assert.deepEqual(await scanNativeGoal(0, async () => SET), { state: 'none' })
+})
+
+test('the newest record wins even when an older verdict lies further back', async () => {
+  const pad = `${'{"type":"assistant"}'.padEnd(99, ' ')}\n`.repeat(15_000)
+  const text = `${MET}\n${pad}${SET}\n${pad}`
+  assert.deepEqual(await scanNativeGoal(text.length, async (o, l) => text.slice(o, o + l)), { state: 'active', condition: 'flag exists' })
 })

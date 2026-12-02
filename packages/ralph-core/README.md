@@ -41,7 +41,9 @@ Private, not published.
 - **Restore after /clear** (`carryGoalAcrossClear(io, fromKey, to, native)`):
   `native` is what the old session's transcript last said about its goal
   (`nativeGoalFromTranscript`, reading the native `/goal`'s private
-  `goal_status` records; `none` = unknown). Shown `met`/`cleared` (for this
+  `goal_status` records; `scanNativeGoal` reads a transcript back from the end in
+  overlapping 1 MiB steps, at most 64 MiB, so a verdict far behind later work
+  still counts; `none` = unknown). Conditions compare whitespace-insensitively. Shown `met`/`cleared` (for this
   condition, or with none named) → the record is marked so and stays under
   the old key. Otherwise an `active` record moves to the new key with its
   history (`createdAt`, `rotations`) and is returned for the caller to
@@ -67,7 +69,7 @@ Private, not published.
   `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `MAX_RUNNING_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
   `readEvents`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
-  `statusReport`, `display`.
+  `scanNativeGoal`, `statusReport`, `display`.
 
 ## Tests
 

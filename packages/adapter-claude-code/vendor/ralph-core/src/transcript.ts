@@ -40,3 +40,25 @@ export function nativeGoalFromTranscript(text: string): NativeGoal {
   const state: NativeGoalState = !last.met ? 'active' : last.sentinel ? 'cleared' : 'met'
   return typeof last.condition === 'string' ? { state, condition: last.condition } : { state }
 }
+
+/** How much is read per step, how far steps overlap, and how far back to look at most. */
+export const TRANSCRIPT_CHUNK = 2 ** 20
+const OVERLAP = 2 ** 16
+export const TRANSCRIPT_SCAN_MAX = 64 * 2 ** 20
+
+/**
+ * The native goal from the end of a transcript of `size` bytes, read back in
+ * overlapping 1 MiB steps (`read(offset, length)`) until a step holds a
+ * `goal_status` record, so a verdict far behind later work still counts.
+ * Looks back at most 64 MiB; 'none' past that, or when nothing is found.
+ */
+export async function scanNativeGoal(size: number, read: (offset: number, length: number) => Promise<string>): Promise<NativeGoal> {
+  for (let end = size; end > 0 && size - end < TRANSCRIPT_SCAN_MAX; ) {
+    const start = Math.max(0, end - TRANSCRIPT_CHUNK)
+    // The overlap re-reads the line a step boundary cut, whole.
+    const native = nativeGoalFromTranscript(await read(start, Math.min(end + OVERLAP, size) - start))
+    if (native.state !== 'none') return native
+    end = start
+  }
+  return { state: 'none' }
+}

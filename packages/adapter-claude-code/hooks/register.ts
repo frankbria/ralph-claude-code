@@ -28,6 +28,9 @@ let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | und
 async function rearm($: EngineInterface, key: string, condition: string) {
   const io = engineIO($)
   try {
+    // The timer ran after the hook: a /goal clear (or a new goal) may have come first.
+    const goal = await goalFor(io, key)
+    if (goal?.state !== 'active' || goal.condition !== condition) return
     await $.command.run({ command: 'goal', args: condition })
     await appendEvent(io, { event: 'rearmed', key, condition })
   } catch (err) {
@@ -76,9 +79,11 @@ export const register: Register = on => {
 
   on('classic.SessionStart', async ($, e, next) => {
     const io = engineIO($)
-    if (e.source === 'clear' && pendingClear) {
-      const ended = await pendingClear
-      pendingClear = undefined
+    // Whatever this start is, a pending clear is settled or dropped here.
+    const pending = pendingClear
+    pendingClear = undefined
+    if (e.source === 'clear' && pending) {
+      const ended = await pending
       if (ended) {
         const to = { key: sessionKey(AGENT, e.session_id), sessionId: e.session_id }
         try {

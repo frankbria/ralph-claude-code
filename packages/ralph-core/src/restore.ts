@@ -7,6 +7,9 @@ import { updateGoals, type GoalRecord } from './goals.ts'
 import { appendEvent, type RalphEvent } from './store.ts'
 import type { NativeGoal } from './transcript.ts'
 
+/** Conditions compared as text, whatever whitespace each side kept. */
+const sameCondition = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
+
 /**
  * Settles the old session's goal after a /clear. `native` is what the old
  * session's transcript said last about its goal: when it shows the goal met
@@ -29,7 +32,7 @@ export async function carryGoalAcrossClear(
     const prev = file.goals[fromKey]
     if (prev?.state !== 'active') return false
     const ended = native.state === 'met' || native.state === 'cleared'
-    if (ended && (native.condition === undefined || native.condition === prev.condition)) {
+    if (ended && (native.condition === undefined || sameCondition(native.condition, prev.condition))) {
       file.goals[fromKey] = { ...prev, state: native.state as 'met' | 'cleared', updatedAt: io.now() }
       event = { event: native.state, key: fromKey, condition: prev.condition, via: 'transcript' }
       return true
@@ -40,6 +43,7 @@ export async function carryGoalAcrossClear(
     event = { event: 'carried', key: to.key, from: fromKey, condition: prev.condition }
     return true
   })
-  if (event) await appendEvent(io, event)
+  // The trail only: a goal already moved must still be returned for re-arming.
+  if (event) await appendEvent(io, event).catch(() => undefined)
   return carried
 }

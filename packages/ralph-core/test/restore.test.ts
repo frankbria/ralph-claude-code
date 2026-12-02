@@ -85,3 +85,18 @@ test('no goal for the old session: nothing to carry, nothing written', async () 
   assert.equal(await carryGoalAcrossClear(io, OLD, NEW, UNKNOWN), undefined)
   assert.equal(files.size, 0)
 })
+
+test('a verdict on the same condition spelled with other whitespace still ends the goal', async () => {
+  const { io } = await withGoal('tests  pass\nin   ci')
+
+  assert.equal(await carryGoalAcrossClear(io, OLD, NEW, { state: 'met', condition: 'tests pass in ci' }), undefined)
+  assert.equal((await goalFor(io, OLD))?.state, 'met')
+})
+
+test('a carry whose event cannot be logged still returns the goal for re-arming', async () => {
+  const { io } = await withGoal()
+  const noLog = { ...io, write: (path: string, t: string, o?: { ifVersion?: number }) => (path.endsWith('events.jsonl') ? Promise.reject(new Error('disk full')) : io.write(path, t, o)) }
+
+  assert.equal((await carryGoalAcrossClear(noLog, OLD, NEW, UNKNOWN))?.condition, 'tests pass')
+  assert.equal((await goalFor(io, NEW.key))?.state, 'active')
+})

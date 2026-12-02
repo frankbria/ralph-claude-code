@@ -156,3 +156,28 @@ test('a clear whose next start is not the clear start carries nothing', async ($
   expect(ran).toEqual([`goal ${C}`])
   expect(Object.keys(goals())).toEqual(['claude-code:s1'])
 })
+
+test('a goal met long before the /clear (over 1 MiB of later work) is still not re-armed', async ($, on) => {
+  const clock = world(on)
+  await $.command.run(slash('goal', C))
+  const laterWork = Array.from({ length: 15_000 }, () => '{"type":"assistant","message":"'.padEnd(100, 'x') + '"}')
+  transcript('s1', goalStatus(C, { met: false, sentinel: true }), goalStatus(C, { met: true }), ...laterWork)
+
+  await clear($, 's2')
+  await clock.settle()
+
+  expect(ran).toEqual([`goal ${C}`])
+  expect(goals()['claude-code:s1']?.state).toBe('met')
+})
+
+test('a /goal clear between the clear and the re-arm timer wins: nothing is re-armed', async ($, on) => {
+  const clock = world(on)
+  await $.command.run(slash('goal', C))
+
+  await clear($, 's2')
+  await $.command.run(slash('goal', 'clear'))
+  await clock.settle()
+
+  expect(ran).toEqual([`goal ${C}`, 'goal clear'])
+  expect(goals()['claude-code:s2']?.state).toBe('cleared')
+})
