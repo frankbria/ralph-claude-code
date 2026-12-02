@@ -98,15 +98,16 @@ export async function updateGoals(io: IO, change: (file: GoalFile) => boolean): 
     const raw = text?.trim() ? decodeRaw(text) : {}
     if (!raw) throw new Error(`${GOAL_FILE} is unreadable (bad JSON or another schema version); not overwriting it`)
     const file: GoalFile = { version: 1, goals: valid(raw) }
-    const before = Object.keys(file.goals)
+    const before = { ...file.goals }
     if (!change(file)) return undefined
     const goals = { ...raw }
-    for (const key of before) if (!(key in file.goals)) delete goals[key]
-    for (const [isEnded, cap] of [[true, MAX_ENDED_GOALS], [false, MAX_RUNNING_GOALS]] as const) {
-      const kind = Object.entries(file.goals)
-        .filter(([, g]) => (g.state === 'met' || g.state === 'cleared') === isEnded)
-        .sort(([, a], [, b]) => stamp(b).localeCompare(stamp(a)))
-      for (const [key] of kind.slice(cap)) {
+    for (const key of Object.keys(before)) if (!(key in file.goals)) delete goals[key]
+    for (const [ended, cap] of [[true, MAX_ENDED_GOALS], [false, MAX_RUNNING_GOALS]] as const) {
+      const kind = Object.entries(file.goals).filter(([, g]) => (g.state === 'met' || g.state === 'cleared') === ended)
+      // What this change just wrote is never pruned, whatever its stamp ties with.
+      const fresh = kind.filter(([key, g]) => g !== before[key]).length
+      const older = kind.filter(([key, g]) => g === before[key]).sort(([, a], [, b]) => (stamp(a) < stamp(b) ? 1 : -1))
+      for (const [key] of older.slice(Math.max(0, cap - fresh))) {
         delete goals[key]
         delete file.goals[key]
       }

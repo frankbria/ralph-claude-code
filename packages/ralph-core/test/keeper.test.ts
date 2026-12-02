@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { appendEvent, EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, MAX_ENDED_GOALS, MAX_RUNNING_GOALS, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
+import { appendEvent, EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, MAX_ENDED_GOALS, MAX_RUNNING_GOALS, onGoalCommand, readEvents, readGoals, updateGoals } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const S1 = 'claude-code:s1'
@@ -266,4 +266,17 @@ test('pruning survives an updatedAt that is not a string', async () => {
   await onGoalCommand(io, S1, 's1', 'tests pass')
 
   assert.equal((await goalFor(io, S1))?.state, 'active')
+})
+
+test('a goal just captured is never pruned, even when its stamp ties at the cap', async () => {
+  const now = '2026-12-01T00:00:00.000Z'
+  const goals = Object.fromEntries(
+    Array.from({ length: MAX_RUNNING_GOALS }, (_, i) => [`claude-code:r${i}`, { sessionId: `r${i}`, condition: 'c', state: 'active', createdAt: now, updatedAt: now, rotations: 0 }]),
+  )
+  const { io } = memoryIO({ [GOAL_FILE]: JSON.stringify({ version: 1, goals }) }, () => now)
+
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  assert.equal((await goalFor(io, S1))?.state, 'active')
+  assert.equal(Object.keys((await readGoals(io)).goals).length, MAX_RUNNING_GOALS)
 })
