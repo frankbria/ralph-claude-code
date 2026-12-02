@@ -162,3 +162,14 @@ test('a goal recorded whose event cannot be logged says exactly that', async () 
   await assert.rejects(onGoalCommand(noLog, S1, 's1', 'tests pass'), /goal was recorded, but its captured event was not logged: Error: disk full/)
   assert.equal(JSON.parse(text(GOAL_FILE) ?? '').goals[S1].condition, 'tests pass')
 })
+
+test('two writers racing at the archive boundary keep every line between archive and log', async () => {
+  const full = `${'{"t":"x","event":"old"}\n'.repeat(Math.ceil(EVENTS_MAX_CHARS / 24))}`
+  const { io, text } = memoryIO({ [EVENTS_FILE]: full })
+
+  // Both read the full log; one archives and restarts it, the other misses and appends.
+  await Promise.all([onGoalCommand(io, S1, 's1', 'one'), onGoalCommand(io, 'claude-code:s2', 's2', 'two')])
+
+  assert.equal(text(EVENTS_ARCHIVE), full)
+  assert.deepEqual((await readEvents(io)).map(e => e.key).sort(), [S1, 'claude-code:s2'])
+})
