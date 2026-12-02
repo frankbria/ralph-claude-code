@@ -8,6 +8,7 @@ import {
   carryGoalAcrossClear,
   goalFor,
   onGoalCommand,
+  markRearmed,
   pauseGoal,
   resumeGoal,
   sessionKey,
@@ -44,6 +45,7 @@ async function rearm($: EngineInterface, key: string, condition: string): Promis
     if (goal?.state !== 'active' || goal.condition !== condition) return
     await $.command.run({ command: 'goal', args: condition })
     // The goal is armed now; a lost log line must not read as a failed re-arm.
+    await markRearmed(io, key).catch(() => undefined)
     await appendEvent(io, { event: 'rearmed', key, condition }).catch(() => undefined)
   } catch (err) {
     $.ui.toast(`ralph: could not re-arm the goal after /clear: ${String(err)}`)
@@ -95,7 +97,8 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
     await refreshStatus($, key)
     return 'paused: Ralph will not re-arm or rotate this goal until /ralph resume; the native /goal keeps running'
   }
-  if (before.state !== 'paused') return `goal ${before.state}: nothing to resume`
+  // An active goal still flagged lost its re-arm (refused): resume retries it.
+  if (before.state !== 'paused' && !(before.state === 'active' && before.rearmOnResume)) return `goal ${before.state}: nothing to resume`
   const { goal, rearm: needsRearm } = await resumeGoal(io, key)
   await refreshStatus($, key)
   // A /clear while paused ended the native goal; re-arm it from a timer (refused inside a command hook).
@@ -110,7 +113,9 @@ export const register: Register = on => {
       description: 'Ralph, the /goal companion: status, pause or resume the goal it keeps',
       argumentHint: 'status | pause | resume',
     })
-    await refreshStatus($, sessionKey(AGENT, await $.session.id())).catch(() => undefined)
+    // The id lookup sits inside the catch too, so a failed lookup is not a failed hook
+    // (the engine would skip the hook and go on, but log it as failed).
+    await (async () => refreshStatus($, sessionKey(AGENT, await $.session.id())))().catch(() => undefined)
     return next(e)
   })
 

@@ -28,7 +28,8 @@ async function changeGoal(
     event = { event: next.event, key, condition: goal.condition, ...next.extra }
     return true
   })
-  if (event) await appendEvent(io, event)
+  // The record is the state; a lost trail line must not stop what follows (a re-arm).
+  if (event) await appendEvent(io, event).catch(() => undefined)
   return goal
 }
 
@@ -38,17 +39,28 @@ export async function pauseGoal(io: IO, key: string): Promise<GoalRecord | undef
 }
 
 /**
- * Resumes a paused goal. `rearm` is true when a /clear ended the native goal
- * while it was paused, so the caller must re-arm it.
+ * Resumes a paused goal. `rearm` is true while a /clear has ended the native
+ * goal and no re-arm has succeeded since (`rearmOnResume`), so the caller
+ * must re-arm it and then call `markRearmed`; an active goal still flagged is
+ * returned with `rearm` too, so a refused re-arm can be retried.
  */
 export async function resumeGoal(io: IO, key: string): Promise<{ goal: GoalRecord | undefined; rearm: boolean }> {
-  let rearm = false
-  const goal = await changeGoal(io, key, ({ rearmOnResume, ...goal }) => {
-    if (goal.state !== 'paused') return undefined
-    rearm = rearmOnResume === true
-    return { goal: { ...goal, state: 'active', updatedAt: io.now() }, event: 'resumed' }
-  })
+  const goal = await changeGoal(io, key, goal =>
+    goal.state === 'paused' ? { goal: { ...goal, state: 'active', updatedAt: io.now() }, event: 'resumed' } : undefined,
+  )
+  const rearm = goal?.state === 'active' && goal.rearmOnResume === true
   return { goal, rearm }
+}
+
+/** Clears `rearmOnResume` once the native goal is armed again. */
+export async function markRearmed(io: IO, key: string): Promise<void> {
+  await updateGoals(io, file => {
+    const goal = file.goals[key]
+    if (!goal?.rearmOnResume) return false
+    const { rearmOnResume: _, ...armed } = goal
+    file.goals[key] = armed
+    return true
+  })
 }
 
 /**

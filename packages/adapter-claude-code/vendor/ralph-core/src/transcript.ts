@@ -59,7 +59,8 @@ export const TRANSCRIPT_SCAN_MAX = 64 * 2 ** 20
  * The native goal from the end of a transcript of `size` bytes, read back in
  * overlapping 1 MiB steps (`read(offset, length)`) until a step holds a
  * `goal_status` record, so a verdict far behind later work still counts.
- * Looks back at most `maxBytes` (64 MiB); 'none' past that, or when nothing is found.
+ * Looks back about `maxBytes` (64 MiB), in whole 1 MiB steps (a smaller
+ * `maxBytes` still reads one); 'none' past that, or when nothing is found.
  */
 export async function scanNativeGoal(
   size: number,

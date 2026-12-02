@@ -30,8 +30,9 @@ runs no processes and never approves a tool call (vision §8).
 
 ## Known limits
 
-- A re-arm the engine refuses (after `/clear`, or on `/ralph resume`) is
-  toasted and logged as `failed`, but the record stays `active`: run `/goal
+- A re-arm the engine refuses is toasted and logged as `failed`. On
+  `/ralph resume` the record keeps `rearmOnResume`, so `/ralph resume` again
+  retries it; after `/clear` the record stays `active`: run `/goal
   <condition>` again by hand.
 - A met verdict more than 64 MiB back in the transcript (or one goal record
   over 1 MiB) reads as unknown at `/clear`; the per-turn settle normally marks

@@ -1,6 +1,6 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { context, events, files, goalStatus, goals, ralph, ran, session, slash, statusLines, transcriptOf, turnEnd, world } from './world.ts'
+import { context, engine, events, files, goalStatus, goals, ralph, ran, session, slash, statusLines, transcriptOf, turnEnd, world } from './world.ts'
 
 const C = 'all tests in test/auth pass'
 
@@ -130,4 +130,22 @@ test('a goal the evaluator already judged met cannot be paused', async ($, on) =
   files.set(transcriptOf('s1'), { text: `${goalStatus(C, { met: true })}\n`, version: 1 })
 
   expect((await $.command.run(ralph('pause'))).text).toBe('goal met: nothing to pause')
+})
+
+test('a resume whose re-arm the engine refused can be retried with /ralph resume', async ($, on) => {
+  const clock = world(on)
+  await $.command.run(slash('goal', C))
+  await $.command.run(ralph('pause'))
+  await clear($, 's2')
+
+  engine.refuse = 'goal'
+  await $.command.run(ralph('resume'))
+  await clock.settle()
+  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'failed', during: 'rearm' }))
+
+  engine.refuse = undefined
+  expect((await $.command.run(ralph('resume'))).text).toContain('re-arming')
+  await clock.settle()
+  expect(ran).toEqual([`goal ${C}`, `goal ${C}`])
+  expect((await $.command.run(ralph('resume'))).text).toBe('goal active: nothing to resume')
 })

@@ -50,8 +50,9 @@ Private, not published.
   re-arm. A record already `met`/`cleared` is never returned.
 - **Pause / resume / settle** (`pauseGoal`, `resumeGoal`, `settleGoal`):
   `active` ⇄ `paused` (logged `paused`/`resumed`); a paused goal carried across
-  `/clear` is marked `rearmOnResume`, and `resumeGoal` returns `rearm: true`
-  for it. `settleGoal` marks an `active`/`paused` goal `met`/`cleared` when the
+  `/clear` is marked `rearmOnResume`; `resumeGoal` returns `rearm: true`
+  while the flag stands (also for an `active` goal, so a refused re-arm can be
+  retried), and `markRearmed` clears it once the re-arm succeeded. `settleGoal` marks an `active`/`paused` goal `met`/`cleared` when the
   transcript says so (`nativeEnding`, whitespace-insensitive condition match).
 - **Status** (`statusReport(goal, usage?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
@@ -78,7 +79,7 @@ Private, not published.
   `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `MAX_RUNNING_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
   `readEvents`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
-  `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `settleGoal`,
+  `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `markRearmed`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`.
 
 ## Tests

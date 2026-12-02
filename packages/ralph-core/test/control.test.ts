@@ -5,6 +5,7 @@ import {
   carryGoalAcrossClear,
   formatTokens,
   goalFor,
+  markRearmed,
   onGoalCommand,
   pauseGoal,
   readEvents,
@@ -64,7 +65,20 @@ test('a paused goal moves across /clear without re-arming, and resume re-arms it
   const resumed = await resumeGoal(io, 'claude-code:s2')
   assert.equal(resumed.rearm, true)
   assert.equal(resumed.goal?.state, 'active')
-  assert.equal(resumed.goal?.rearmOnResume, undefined)
+  // The flag stays until the re-arm succeeded, so a refused one can be retried.
+  assert.equal((await resumeGoal(io, 'claude-code:s2')).rearm, true)
+  await markRearmed(io, 'claude-code:s2')
+  assert.equal((await goalFor(io, 'claude-code:s2'))?.rearmOnResume, undefined)
+  assert.equal((await resumeGoal(io, 'claude-code:s2')).rearm, false)
+})
+
+test('a resume whose event cannot be logged still reports the re-arm', async () => {
+  const { io } = await active()
+  await pauseGoal(io, S1)
+  await carryGoalAcrossClear(io, S1, { key: 'claude-code:s2', sessionId: 's2' }, { state: 'none' })
+  const noLog = { ...io, write: (path: string, t: string, o?: { ifVersion?: number }) => (path.endsWith('events.jsonl') ? Promise.reject(new Error('disk full')) : io.write(path, t, o)) }
+
+  assert.equal((await resumeGoal(noLog, 'claude-code:s2')).rearm, true)
 })
 
 test('settleGoal marks a goal the transcript shows met or cleared; anything else is left alone', async () => {
