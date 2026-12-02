@@ -34,6 +34,7 @@ test('goalFor reads a session goal through IO', async () => {
   assert.deepEqual(await goalFor(io, 'claude-code:s1'), record)
   assert.equal(await goalFor(io, 'claude-code:s2'), undefined)
   assert.equal(await goalFor(memoryIO().io, 'claude-code:s1'), undefined)
+  for (const key of ['constructor', '__proto__', 'toString']) assert.equal(await goalFor(io, key), undefined, key)
 })
 
 test('status reports the goal, its state and rotations, or that there is none', () => {

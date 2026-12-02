@@ -16,6 +16,8 @@ export function nodeIO(root: string): IO {
     try {
       const full = resolve(root, path)
       // `.ralph/` can be committed: a link to /dev/zero or a FIFO must not hang or exhaust memory.
+      // shortcut: stat then read is not one step (a swap in between gets past it); fine for a
+      // local read-only CLI, read through one opened handle if the CLI ever runs unattended.
       const info = await stat(full)
       if (!info.isFile() || info.size > MAX_READ) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
       const text = await readFile(full, 'utf8')

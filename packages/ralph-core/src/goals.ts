@@ -56,5 +56,7 @@ export async function readGoals(io: IO): Promise<GoalFile> {
 }
 
 export async function goalFor(io: IO, key: string): Promise<GoalRecord | undefined> {
-  return (await readGoals(io)).goals[key]
+  const { goals } = await readGoals(io)
+  // Own entries only: 'constructor' or '__proto__' must not read Object's.
+  return Object.hasOwn(goals, key) ? goals[key] : undefined
 }
