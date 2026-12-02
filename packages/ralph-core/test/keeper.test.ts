@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { appendEvent, EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
+import { appendEvent, EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, MAX_ENDED_GOALS, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const S1 = 'claude-code:s1'
@@ -216,4 +216,34 @@ test('the archive keeps the newest whole lines within twice the log size', async
   assert.ok(archive.length <= 2 * EVENTS_MAX_CHARS)
   assert.ok(archive.endsWith(full))
   assert.match(archive, /^\{"t":"x","event":"older"\}\n/)
+})
+
+test('goal.json keeps only the newest ended goals; running ones are never pruned', async () => {
+  let n = 0
+  const { io, text } = memoryIO({}, () => `2026-12-01T00:00:${String(n++).padStart(6, '0')}Z`)
+  await onGoalCommand(io, 'claude-code:running', 'running', 'still going')
+  for (let i = 0; i < MAX_ENDED_GOALS + 5; i++) {
+    await onGoalCommand(io, `claude-code:e${i}`, `e${i}`, 'done')
+    await onGoalCommand(io, `claude-code:e${i}`, `e${i}`, 'clear')
+  }
+
+  const goals = JSON.parse(text(GOAL_FILE) ?? '').goals
+  assert.equal(Object.keys(goals).length, MAX_ENDED_GOALS + 1)
+  assert.equal(goals['claude-code:running'].state, 'active')
+  assert.equal(goals['claude-code:e0'], undefined)
+  assert.equal(goals[`claude-code:e${MAX_ENDED_GOALS + 4}`].state, 'cleared')
+})
+
+test('an event appended to a log cut mid-line gets a line of its own', async () => {
+  const { io, text } = memoryIO({ [EVENTS_FILE]: '{"t":"x","event":"old"}\n{"t":"x","ev' })
+
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+
+  assert.deepEqual((await readEvents(io)).map(e => e.event), ['old', 'captured'])
+  assert.match(text(EVENTS_FILE) ?? '', /"ev\n\{/)
+})
+
+test('readEvents skips lines that parse but are not events', async () => {
+  const { io } = memoryIO({ [EVENTS_FILE]: 'null\n42\n"x"\n{"t":"x"}\n{"t":"x","event":"ok"}\n' })
+  assert.deepEqual((await readEvents(io)).map(e => e.event), ['ok'])
 })

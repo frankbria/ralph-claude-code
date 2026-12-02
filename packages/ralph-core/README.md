@@ -29,7 +29,9 @@ Private, not published.
   first (20 attempts, then an error), so concurrent sessions never drop each
   other's change. A `goal.json` that exists but can't be read as goals is
   never overwritten: the write throws instead. An entry Ralph can't read
-  (another session's, hand-edited) is written back untouched.
+  (another session's, hand-edited) is written back untouched. Only the
+  newest `MAX_ENDED_GOALS` (100) `met`/`cleared` goals are kept; running and
+  paused goals are never pruned, and the full history stays in the event log.
 - **Goal Keeper** (`onGoalCommand(io, key, sessionId, args)`): `/goal
   <condition>` starts an `active` goal (the same condition while it is
   `active` or `paused` keeps the running record; another condition replaces
@@ -38,17 +40,20 @@ Private, not published.
 - **Event log** `.ralph/events.jsonl`: one JSON object per line, `{ t, event,
   key, … }`, appended for every change (`captured` with `condition` and
   `replaced` when it replaced another; `cleared`; the adapter's `failed`).
-  Earlier lines are kept verbatim; `readEvents` skips a damaged line. Past
-  `EVENTS_MAX_CHARS` (512 Ki UTF-16 units, under `$.fs.read`'s 4 MiB) the log
-  is appended to `.ralph/events.1.jsonl` (compare-and-swap; the oldest lines
-  drop past 2 × `EVENTS_MAX_CHARS`) and starts again. A writer that lost the
-  race for the log can repeat lines in the archive, never drop another's. `goal.json` is the record and the log its trail: they can't
-  change in one step, so a failed append after a recorded change throws
-  "the goal was recorded, but its … event was not logged".
+  Earlier lines are kept verbatim (a line cut by a crash gets its newline
+  back first); `readEvents` skips a damaged line or one that isn't an event.
+  Past `EVENTS_MAX_CHARS` (512 Ki UTF-16 units, under `$.fs.read`'s 4 MiB)
+  the log is appended to `.ralph/events.1.jsonl` (compare-and-swap; the
+  oldest lines drop past 2 × `EVENTS_MAX_CHARS`) and starts again. A writer
+  that lost the race for the log can repeat lines in the archive, never drop
+  another's: a consumer counting archived events should dedupe on `t` and
+  `key`. `goal.json` is the record and the log its trail: they can't change
+  in one step, so a failed append after a recorded change throws "the goal
+  was recorded, but its … event was not logged".
 - **Display**: `display()` turns control characters into `?`; every report
   passes goal text through it, since `.ralph/` may be committed.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
-  `readGoals`, `goalFor`, `updateGoals`, `onGoalCommand`, `updateFile`,
+  `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
   `readEvents`, `statusReport`, `display`.
 

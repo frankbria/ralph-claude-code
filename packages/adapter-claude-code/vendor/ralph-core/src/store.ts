@@ -58,6 +58,9 @@ function keepTail(text: string, max: number): string {
 export async function appendEvent(io: IO, event: Omit<RalphEvent, 't'>): Promise<void> {
   const line = `${JSON.stringify({ t: io.now(), ...event })}\n`
   await updateFile(io, EVENTS_FILE, async text => {
+    // A log cut mid-line (a crash, a hand edit) gets its newline back first,
+    // so the new event never shares a line with the damaged one.
+    if (text && !text.endsWith('\n')) text += '\n'
     if (!text || text.length + line.length <= EVENTS_MAX_CHARS) return (text ?? '') + line
     // Archived before the log restarts, so a crash can't lose the full log.
     // Appended under compare-and-swap, never replaced: a writer that lost the
@@ -68,12 +71,13 @@ export async function appendEvent(io: IO, event: Omit<RalphEvent, 't'>): Promise
   })
 }
 
-/** The events logged so far; a damaged line is skipped. */
+/** The events logged so far; a damaged line, or one that isn't an event, is skipped. */
 export async function readEvents(io: IO): Promise<RalphEvent[]> {
   const text = (await io.read(EVENTS_FILE))?.text ?? ''
   return text.split('\n').flatMap(line => {
     try {
-      return line.trim() ? [JSON.parse(line) as RalphEvent] : []
+      const event = line.trim() ? (JSON.parse(line) as RalphEvent | null) : null
+      return event && typeof event === 'object' && typeof event.event === 'string' ? [event] : []
     } catch {
       return []
     }

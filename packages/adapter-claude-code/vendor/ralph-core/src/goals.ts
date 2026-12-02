@@ -80,8 +80,13 @@ export async function goalFor(io: IO, key: string): Promise<GoalRecord | undefin
  * is never lost: `change` edits the well-formed goals in place and returns
  * whether to write; it may run again when another writer got there first.
  * Entries Ralph can't read are written back untouched, and a file that
- * exists but can't be read as goals is never overwritten.
+ * exists but can't be read as goals is never overwritten. Only the newest
+ * `MAX_ENDED_GOALS` met or cleared goals are kept, so the file stays far
+ * below the 4 MiB `$.fs.read` accepts.
  */
+/** How many met or cleared goals goal.json keeps (their history stays in events.jsonl). */
+export const MAX_ENDED_GOALS = 100
+
 export async function updateGoals(io: IO, change: (file: GoalFile) => boolean): Promise<void> {
   await updateFile(io, GOAL_FILE, text => {
     const raw = text?.trim() ? decodeRaw(text) : {}
@@ -91,6 +96,13 @@ export async function updateGoals(io: IO, change: (file: GoalFile) => boolean): 
     if (!change(file)) return undefined
     const goals = { ...raw }
     for (const key of before) if (!(key in file.goals)) delete goals[key]
+    const ended = Object.entries(file.goals)
+      .filter(([, g]) => g.state === 'met' || g.state === 'cleared')
+      .sort(([, a], [, b]) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+    for (const [key] of ended.slice(MAX_ENDED_GOALS)) {
+      delete goals[key]
+      delete file.goals[key]
+    }
     return `${JSON.stringify({ version: 1, goals: { ...goals, ...file.goals } }, null, 2)}\n`
   })
 }
