@@ -41,9 +41,15 @@ export function nativeGoalFromTranscript(text: string): NativeGoal {
   return typeof last.condition === 'string' ? { state, condition: last.condition } : { state }
 }
 
-/** How much is read per step, how far steps overlap, and how far back to look at most. */
+/**
+ * How much is read per step and how far back to look at most. Offsets are
+ * bytes (`size` comes from stat); a step edge that cuts a character only
+ * garbles a line that is skipped anyway.
+ */
 export const TRANSCRIPT_CHUNK = 2 ** 20
-const OVERLAP = 2 ** 16
+// Each step also re-reads the whole step after it, so a record up to 1 MiB
+// long that a boundary cut is read whole (reads stay under $.fs's 4 MiB).
+const OVERLAP = TRANSCRIPT_CHUNK
 export const TRANSCRIPT_SCAN_MAX = 64 * 2 ** 20
 
 /**

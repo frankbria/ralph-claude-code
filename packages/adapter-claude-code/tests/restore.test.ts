@@ -181,3 +181,14 @@ test('a /goal clear between the clear and the re-arm timer wins: nothing is re-a
   expect(ran).toEqual([`goal ${C}`, 'goal clear'])
   expect(goals()['claude-code:s2']?.state).toBe('cleared')
 })
+
+test('a re-arm timer that finds the session moved on by another /clear runs nothing', async ($, on) => {
+  const clock = world(on)
+  await $.command.run(slash('goal', C))
+
+  await clear($, 's2')
+  session.id = 's3' // the session moved on before the timer ran
+  await clock.settle()
+
+  expect(ran).toEqual([`goal ${C}`])
+})

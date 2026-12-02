@@ -25,7 +25,7 @@ test('an active goal moves to the new session and is returned for re-arming', as
   assert.deepEqual(Object.keys((await readGoals(io)).goals), [NEW.key])
   assert.deepEqual(await goalFor(io, NEW.key), goal)
   const carried = (await readEvents(io)).at(-1)
-  assert.deepEqual({ ...carried, t: undefined }, { t: undefined, event: 'carried', key: NEW.key, from: OLD, condition: 'tests pass' })
+  assert.deepEqual({ ...carried, t: undefined }, { t: undefined, event: 'carried', key: NEW.key, from: OLD, condition: 'tests pass', native: 'active' })
 })
 
 test('the goal keeps its history across the move', async () => {
@@ -99,4 +99,12 @@ test('a carry whose event cannot be logged still returns the goal for re-arming'
 
   assert.equal((await carryGoalAcrossClear(noLog, OLD, NEW, UNKNOWN))?.condition, 'tests pass')
   assert.equal((await goalFor(io, NEW.key))?.state, 'active')
+})
+
+test('the carried event says whether the transcript backed the re-arm', async () => {
+  const { io } = await withGoal()
+
+  await carryGoalAcrossClear(io, OLD, NEW, UNKNOWN)
+
+  assert.equal((await readEvents(io)).at(-1)?.native, 'none')
 })

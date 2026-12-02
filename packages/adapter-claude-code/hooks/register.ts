@@ -20,7 +20,8 @@ const USAGE = 'usage: /ralph status'
 // A /clear raises session.end (old id) then classic.SessionStart (new id),
 // 11–173 ms apart (M0 U4). The old session's goal, as Ralph and its
 // transcript see it, waits here for the start; a module variable survives a
-// /clear (U4), and a reload in between only loses one re-arm.
+// /clear (U4). One slot: a reload in between, or a second clear before the
+// start, loses that re-arm (never re-arms the wrong goal).
 let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | undefined
 
 // Re-arms the native goal in the new session. Run from a timer: $.command.run
@@ -31,8 +32,11 @@ async function rearm($: EngineInterface, key: string, condition: string) {
     // The timer ran after the hook: a /goal clear (or a new goal) may have come first.
     const goal = await goalFor(io, key)
     if (goal?.state !== 'active' || goal.condition !== condition) return
+    // ...or another /clear moved the session on: this goal belongs to the session it names.
+    if (sessionKey(AGENT, await $.session.id()) !== key) return
     await $.command.run({ command: 'goal', args: condition })
-    await appendEvent(io, { event: 'rearmed', key, condition })
+    // The goal is armed now; a lost log line must not read as a failed re-arm.
+    await appendEvent(io, { event: 'rearmed', key, condition }).catch(() => undefined)
   } catch (err) {
     $.ui.toast(`ralph: could not re-arm the goal after /clear: ${String(err)}`)
     await appendEvent(io, { event: 'failed', key, during: 'rearm', reason: String(err) }).catch(() => undefined)

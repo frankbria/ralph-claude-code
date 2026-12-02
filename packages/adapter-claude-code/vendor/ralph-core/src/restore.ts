@@ -40,7 +40,8 @@ export async function carryGoalAcrossClear(
     carried = { ...prev, sessionId: to.sessionId, updatedAt: io.now() }
     delete file.goals[fromKey]
     file.goals[to.key] = carried
-    event = { event: 'carried', key: to.key, from: fromKey, condition: prev.condition }
+    // `native` says whether the transcript backed the re-arm ('none': unread or no record).
+    event = { event: 'carried', key: to.key, from: fromKey, condition: prev.condition, native: native.state }
     return true
   })
   // The trail only: a goal already moved must still be returned for re-arming.

@@ -67,3 +67,11 @@ test('the newest record wins even when an older verdict lies further back', asyn
   const text = `${MET}\n${pad}${SET}\n${pad}`
   assert.deepEqual(await scanNativeGoal(text.length, async (o, l) => text.slice(o, o + l)), { state: 'active', condition: 'flag exists' })
 })
+
+test('a record longer than the old 64 KiB overlap is still read whole across a boundary', async () => {
+  const longMet = row({ met: true, reason: 'r'.repeat(200_000) })
+  // The first step starts inside longMet, 100,000 characters before its end
+  // (more than a 64 KiB overlap would re-read).
+  const text = `${'x'.repeat(100)}\n${SET}\n${longMet}\n${'y'.repeat(TRANSCRIPT_CHUNK - 100_000)}`
+  assert.equal((await scanNativeGoal(text.length, async (o, l) => text.slice(o, o + l))).state, 'met')
+})
