@@ -20,8 +20,15 @@ export async function run(args: string[], io: (root: string) => IO = nodeIO): Pr
 }
 
 // realpath: run through a symlink, argv[1] keeps the link while import.meta.url resolves it.
-const invoked = process.argv[1] ? pathToFileURL(realpathSync(process.argv[1])).href : ''
-if (import.meta.url === invoked) {
+function invokedAs(script: string | undefined): string {
+  try {
+    return script ? pathToFileURL(realpathSync(script)).href : ''
+  } catch {
+    return '' // imported by a script whose argv[1] is not a path
+  }
+}
+
+if (import.meta.url === invokedAs(process.argv[1])) {
   const { out, code } = await run(process.argv.slice(2))
   console.log(out)
   process.exitCode = code

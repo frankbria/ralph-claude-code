@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 import type { IO } from '../../context-packet/src/index.ts'
@@ -7,11 +7,18 @@ import type { IO } from '../../context-packet/src/index.ts'
 // A version derived from the content: it changes whenever the text does.
 const versionOf = (text: string): number => parseInt(createHash('sha256').update(text).digest('hex').slice(0, 12), 16) + 1
 
+/** The largest file read, as `$.fs.read` caps it. */
+const MAX_READ = 4 * 2 ** 20
+
 /** ralph-core's IO over Node's file system, paths relative to `root`. */
 export function nodeIO(root: string): IO {
   const read: IO['read'] = async path => {
     try {
-      const text = await readFile(resolve(root, path), 'utf8')
+      const full = resolve(root, path)
+      // `.ralph/` can be committed: a link to /dev/zero or a FIFO must not hang or exhaust memory.
+      const info = await stat(full)
+      if (!info.isFile() || info.size > MAX_READ) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
+      const text = await readFile(full, 'utf8')
       return { text, version: versionOf(text) }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null

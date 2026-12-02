@@ -57,6 +57,7 @@ test('a goal file that cannot be read (e.g. permissions) reads as no goals', asy
 
 test('status turns control characters from goal.json into ?', () => {
   assert.equal(display('a\u001b[2Jb\u0007c\u009bd'), 'a?[2Jb?c?d')
+  assert.equal(display('x\u202ey\u2066z\u2028w\u2029v'), 'x?y?z?w?v')
   const report = statusReport({ ...record, condition: 'x\u001b[2Jy', state: 'active\r' as GoalRecord['state'] })
   assert.equal(report, 'goal active?\ncondition: x?[2Jy\nrotations: 2')
 })

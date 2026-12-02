@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { run } from '../src/main.ts'
 import { nodeIO } from '../src/node-io.ts'
 
+const made: string[] = []
+after(() => Promise.all(made.map(dir => rm(dir, { recursive: true, force: true }))))
+
 const repo = async (goals?: object) => {
   const dir = await mkdtemp(join(tmpdir(), 'ralph-cli-'))
+  made.push(dir)
   if (goals) {
     await mkdir(join(dir, '.ralph'))
     await writeFile(join(dir, '.ralph/goal.json'), JSON.stringify({ version: 1, goals }))
@@ -69,4 +73,18 @@ test('runs through a symlink', async () => {
   await symlink(main, link)
   const { stdout } = await promisify(execFile)(process.execPath, [link, 'status', await repo()])
   assert.equal(stdout, 'ralph: no goals recorded\n')
+})
+
+test('a goal file that is not a regular file reads as no goals instead of hanging', async () => {
+  const root = await repo()
+  await mkdir(join(root, '.ralph'))
+  await symlink('/dev/zero', join(root, '.ralph/goal.json'))
+  assert.deepEqual(await run(['status', root]), { out: 'ralph: no goals recorded', code: 0 })
+  await assert.rejects(nodeIO(root).read('.ralph/goal.json'), /not a regular file/)
+})
+
+test('importing the CLI from a script whose first argument is not a path works', async () => {
+  const main = new URL('../src/main.ts', import.meta.url).href
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(main)}); console.log('imported')`, 'status'])
+  assert.equal(stdout, 'imported\n')
 })
