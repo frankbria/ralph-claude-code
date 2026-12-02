@@ -110,3 +110,24 @@ test('a subagent turn changes nothing; no goal means no status line', async ($, 
   await $.session.start({ cwd: '.', surface: null, isInteractive: false })
   expect(statusLines.at(-1)).toBe(undefined)
 })
+
+test('each turn reads only the last 1 MiB of the transcript', async ($, on) => {
+  world(on)
+  await $.command.run(slash('goal', C))
+  const laterWork = Array.from({ length: 15_000 }, () => '{"type":"assistant","message":"'.padEnd(100, 'x') + '"}')
+  files.set(transcriptOf('s1'), { text: `${[goalStatus(C, { met: true }), ...laterWork].join('\n')}\n`, version: 1 })
+
+  await $.turn.complete(turnEnd)
+  expect(goals()['claude-code:s1']?.state).toBe('active')
+
+  // /ralph status looks further back.
+  expect((await $.command.run(ralph('status'))).text).toContain('goal met')
+})
+
+test('a goal the evaluator already judged met cannot be paused', async ($, on) => {
+  world(on)
+  await $.command.run(slash('goal', C))
+  files.set(transcriptOf('s1'), { text: `${goalStatus(C, { met: true })}\n`, version: 1 })
+
+  expect((await $.command.run(ralph('pause'))).text).toBe('goal met: nothing to pause')
+})

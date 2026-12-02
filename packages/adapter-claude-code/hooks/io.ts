@@ -33,11 +33,11 @@ export function engineIO($: EngineInterface): IO {
  * GetGoal is not registered), read back from the end until a goal record
  * turns up. Anything unreadable is 'none', which callers treat as "unknown".
  */
-export async function readNativeGoal($: EngineInterface): Promise<NativeGoal> {
+export async function readNativeGoal($: EngineInterface, maxBytes?: number): Promise<NativeGoal> {
   try {
     const { transcriptPath } = await $.session.info()
     const { size } = await $.fs.stat(transcriptPath)
-    return await scanNativeGoal(size, (offset, length) => $.fs.read(transcriptPath, { offset, length }))
+    return await scanNativeGoal(size, (offset, length) => $.fs.read(transcriptPath, { offset, length }), maxBytes)
   } catch {
     return { state: 'none' }
   }

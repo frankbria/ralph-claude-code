@@ -14,7 +14,9 @@ import {
   settleGoal,
   statusLine,
   statusReport,
+  TRANSCRIPT_CHUNK,
   type ContextUsage,
+  type GoalRecord,
   type NativeGoal,
 } from '../vendor/ralph-core/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
@@ -58,17 +60,22 @@ async function usage($: EngineInterface): Promise<ContextUsage | undefined> {
   }
 }
 
-/** The session's goal, brought in line with what the transcript says (met or cleared natively). */
-async function settledGoal($: EngineInterface, key: string) {
+/**
+ * The session's goal, brought in line with what the transcript says (met or
+ * cleared natively). `maxBytes` bounds how far back the transcript is read.
+ */
+async function settledGoal($: EngineInterface, key: string, maxBytes?: number) {
   const io = engineIO($)
   const goal = await goalFor(io, key)
   if (goal?.state !== 'active' && goal?.state !== 'paused') return goal
-  return settleGoal(io, key, await readNativeGoal($))
+  return settleGoal(io, key, await readNativeGoal($, maxBytes))
 }
 
-// The status line: `ralph: goal active · ctx 212K/1M · rotation 3`, or none without a goal.
-async function refreshStatus($: EngineInterface, key: string) {
-  $.ui.status(statusLine(await goalFor(engineIO($), key), await usage($)))
+// The status line: `ralph: goal active · ctx 212K/1M · rotation 3` (the engine
+// adds `ralph: `). It keeps showing a met or cleared goal until a new /goal;
+// a session with no goal on record has none.
+async function refreshStatus($: EngineInterface, key: string, goal?: GoalRecord) {
+  $.ui.status(statusLine(goal ?? (await goalFor(engineIO($), key)), await usage($)))
 }
 
 async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
@@ -79,7 +86,8 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
     await refreshStatus($, key)
     return statusReport(goal, await usage($))
   }
-  const before = await goalFor(io, key)
+  // Settled first, so a goal the evaluator already judged met can't be paused.
+  const before = await settledGoal($, key)
   if (!before) return 'no goal recorded for this session'
   if (sub === 'pause') {
     if (before.state !== 'active') return `goal ${before.state}: nothing to pause`
@@ -173,8 +181,10 @@ export const register: Register = on => {
     const result = await next(e)
     if (e.agentId === undefined) {
       const key = sessionKey(AGENT, await $.session.id())
-      await settledGoal($, key)
-        .then(() => refreshStatus($, key))
+      // This turn's verdict sits at the end: one 1 MiB step, so a session with
+      // no goal record (a goal paused across /clear) is never scanned deep.
+      await settledGoal($, key, TRANSCRIPT_CHUNK)
+        .then(goal => refreshStatus($, key, goal))
         .catch(() => undefined)
     }
     return result

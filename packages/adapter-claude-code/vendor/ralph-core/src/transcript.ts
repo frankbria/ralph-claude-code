@@ -59,10 +59,14 @@ export const TRANSCRIPT_SCAN_MAX = 64 * 2 ** 20
  * The native goal from the end of a transcript of `size` bytes, read back in
  * overlapping 1 MiB steps (`read(offset, length)`) until a step holds a
  * `goal_status` record, so a verdict far behind later work still counts.
- * Looks back at most 64 MiB; 'none' past that, or when nothing is found.
+ * Looks back at most `maxBytes` (64 MiB); 'none' past that, or when nothing is found.
  */
-export async function scanNativeGoal(size: number, read: (offset: number, length: number) => Promise<string>): Promise<NativeGoal> {
-  for (let end = size; end > 0 && size - end < TRANSCRIPT_SCAN_MAX; ) {
+export async function scanNativeGoal(
+  size: number,
+  read: (offset: number, length: number) => Promise<string>,
+  maxBytes = TRANSCRIPT_SCAN_MAX,
+): Promise<NativeGoal> {
+  for (let end = size; end > 0 && size - end < maxBytes; ) {
     const start = Math.max(0, end - TRANSCRIPT_CHUNK)
     // The overlap re-reads the line a step boundary cut, whole.
     const native = nativeGoalFromTranscript(await read(start, Math.min(end + OVERLAP, size) - start))

@@ -28,6 +28,16 @@ It reads and writes files only under `.ralph/` through `$.fs` (writes are
 compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls,
 runs no processes and never approves a tool call (vision §8).
 
+## Known limits
+
+- A re-arm the engine refuses (after `/clear`, or on `/ralph resume`) is
+  toasted and logged as `failed`, but the record stays `active`: run `/goal
+  <condition>` again by hand.
+- The native goal's own pause (after repeated unmet checks) leaves no
+  `goal_status` record (M0 U8), so Ralph still shows it as `active`.
+- The transcript records Ralph reads are private to Claude Code; re-check
+  them (spike/m0 drive scripts) before moving the Claude Code pin.
+
 ## Run it
 
 ```bash
