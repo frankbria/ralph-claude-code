@@ -40,8 +40,9 @@ Private, not published.
   `replaced` when it replaced another; `cleared`; the adapter's `failed`).
   Earlier lines are kept verbatim; `readEvents` skips a damaged line. Past
   `EVENTS_MAX_CHARS` (512 Ki UTF-16 units, under `$.fs.read`'s 4 MiB) the log
-  moves to `.ralph/events.1.jsonl` (one archive, replaced each time) and
-  starts again. `goal.json` is the record and the log its trail: they can't
+  is appended to `.ralph/events.1.jsonl` (compare-and-swap; the oldest lines
+  drop past 2 × `EVENTS_MAX_CHARS`) and starts again. A writer that lost the
+  race for the log can repeat lines in the archive, never drop another's. `goal.json` is the record and the log its trail: they can't
   change in one step, so a failed append after a recorded change throws
   "the goal was recorded, but its … event was not logged".
 - **Display**: `display()` turns control characters into `?`; every report

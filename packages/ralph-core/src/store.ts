@@ -33,26 +33,37 @@ export interface RalphEvent {
   [field: string]: unknown
 }
 
-/** Where events.jsonl goes once it is full (one archive, replaced each time). */
+/** Where events.jsonl goes once it is full: the archive holds the newest rotated lines. */
 export const EVENTS_ARCHIVE = '.ralph/events.1.jsonl'
 /**
  * The most events.jsonl grows to before it is archived, in UTF-16 units:
- * at most 1.5 MiB of UTF-8, well under the 4 MiB `$.fs.read` accepts.
+ * at most 1.5 MiB of UTF-8. The archive keeps twice that (3 MiB), both under
+ * the 4 MiB `$.fs.read` accepts.
  */
 export const EVENTS_MAX_CHARS = 512 * 1024
+
+/** The newest whole lines of `text` that fit in `max` characters. */
+function keepTail(text: string, max: number): string {
+  if (text.length <= max) return text
+  const cut = text.indexOf('\n', text.length - max - 1)
+  return cut < 0 ? '' : text.slice(cut + 1)
+}
 
 /**
  * Appends one event to events.jsonl; earlier lines are kept verbatim. $.fs
  * has no append, so this is read-modify-write with compare-and-swap. A full
- * file moves to events.1.jsonl first and the log starts again.
+ * log is first appended to events.1.jsonl (oldest lines dropped past
+ * 2 × EVENTS_MAX_CHARS), then the log starts again.
  */
 export async function appendEvent(io: IO, event: Omit<RalphEvent, 't'>): Promise<void> {
   const line = `${JSON.stringify({ t: io.now(), ...event })}\n`
   await updateFile(io, EVENTS_FILE, async text => {
     if (!text || text.length + line.length <= EVENTS_MAX_CHARS) return (text ?? '') + line
-    // Archived before the log restarts, so a crash can't lose the full log;
-    // a retry after a lost race archives the newer text it re-read.
-    await io.write(EVENTS_ARCHIVE, text)
+    // Archived before the log restarts, so a crash can't lose the full log.
+    // Appended under compare-and-swap, never replaced: a writer that lost the
+    // race for the log can only repeat lines in the archive, not drop another
+    // writer's.
+    await updateFile(io, EVENTS_ARCHIVE, archive => keepTail((archive ?? '') + text, 2 * EVENTS_MAX_CHARS))
     return line
   })
 }

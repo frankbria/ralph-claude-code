@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
+import { appendEvent, EVENTS_ARCHIVE, EVENTS_FILE, EVENTS_MAX_CHARS, GOAL_FILE, goalFor, onGoalCommand, readEvents, updateGoals } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const S1 = 'claude-code:s1'
@@ -170,6 +170,50 @@ test('two writers racing at the archive boundary keep every line between archive
   // Both read the full log; one archives and restarts it, the other misses and appends.
   await Promise.all([onGoalCommand(io, S1, 's1', 'one'), onGoalCommand(io, 'claude-code:s2', 's2', 'two')])
 
-  assert.equal(text(EVENTS_ARCHIVE), full)
+  // The loser may repeat the full log in the archive; nothing is dropped.
+  assert.ok(text(EVENTS_ARCHIVE)?.endsWith(full))
   assert.deepEqual((await readEvents(io)).map(e => e.key).sort(), [S1, 'claude-code:s2'])
+})
+
+test('a writer holding a stale full log cannot drop an event from the archive (three-writer race)', async () => {
+  // Sized so B's line still fits and C's then rotates.
+  const full = `${'{"t":"x","event":"old"}\n'.repeat(Math.floor((EVENTS_MAX_CHARS - 80) / 24))}`
+  const { io, text } = memoryIO({ [EVENTS_FILE]: full })
+  // A reads the log, then stalls before archiving.
+  let release!: () => void
+  const stalled = new Promise<void>(r => (release = r))
+  let firstRead = true
+  const slowA = {
+    ...io,
+    read: async (path: string) => {
+      const r = await io.read(path)
+      if (path === EVENTS_FILE && firstRead) {
+        firstRead = false
+        await stalled
+      }
+      return r
+    },
+  }
+  const a = appendEvent(slowA, { event: 'A', pad: 'x'.repeat(100) }) // will rotate from its stale read
+  await appendEvent(io, { event: 'B', pad: 'x'.repeat(10) }) // still fits
+  assert.equal(text(EVENTS_ARCHIVE), undefined)
+  await appendEvent(io, { event: 'C', pad: 'x'.repeat(100) }) // rotates, B goes to the archive
+  assert.match(text(EVENTS_ARCHIVE) ?? '', /"event":"B"/)
+  release()
+  await a
+
+  const all = `${text(EVENTS_ARCHIVE)}${text(EVENTS_FILE)}`
+  for (const event of ['A', 'B', 'C']) assert.match(all, new RegExp(`"event":"${event}"`), event)
+})
+
+test('the archive keeps the newest whole lines within twice the log size', async () => {
+  const full = `${'{"t":"x","event":"old"}\n'.repeat(Math.ceil(EVENTS_MAX_CHARS / 24))}`
+  const { io, text } = memoryIO({ [EVENTS_FILE]: full, [EVENTS_ARCHIVE]: full.replaceAll('old', 'older') })
+
+  await appendEvent(io, { event: 'new' })
+
+  const archive = text(EVENTS_ARCHIVE) ?? ''
+  assert.ok(archive.length <= 2 * EVENTS_MAX_CHARS)
+  assert.ok(archive.endsWith(full))
+  assert.match(archive, /^\{"t":"x","event":"older"\}\n/)
 })
