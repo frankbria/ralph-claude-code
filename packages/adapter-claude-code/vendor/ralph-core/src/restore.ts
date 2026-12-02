@@ -37,8 +37,13 @@ export async function carryGoalAcrossClear(
       event = { event: ending, key: fromKey, condition: prev.condition, via: 'transcript' }
       return true
     }
-    // A /goal typed in the new session before this carry landed wins: the old goal stays put.
-    if (file.goals[to.key]) return false
+    // A /goal typed in the new session before this carry landed wins; the old
+    // goal is superseded, so it is never re-armed or left running under a dead id.
+    if (file.goals[to.key]) {
+      file.goals[fromKey] = { ...prev, state: 'cleared', updatedAt: io.now() }
+      event = { event: 'cleared', key: fromKey, condition: prev.condition, via: 'superseded' }
+      return true
+    }
     carried = { ...prev, sessionId: to.sessionId, updatedAt: io.now() }
     delete file.goals[fromKey]
     file.goals[to.key] = carried

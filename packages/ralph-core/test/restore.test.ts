@@ -115,5 +115,6 @@ test('a goal already set in the new session is never overwritten by the carry', 
 
   assert.equal(await carryGoalAcrossClear(io, OLD, NEW, UNKNOWN), undefined)
   assert.equal((await goalFor(io, NEW.key))?.condition, 'new goal')
-  assert.equal((await goalFor(io, OLD))?.condition, 'old goal')
+  assert.equal((await goalFor(io, OLD))?.state, 'cleared')
+  assert.equal((await readEvents(io)).at(-1)?.via, 'superseded')
 })
