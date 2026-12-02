@@ -80,6 +80,11 @@ test('a goal carried across /clear needs a re-arm that exactly one claim takes',
 
   await releaseRearm(io, S2, 'tests pass') // the engine refused it
   assert.equal((await resumeGoal(io, S2)).rearm, true)
+  const stamped = (await goalFor(io, S2))?.updatedAt
+  const events = (await readEvents(io)).length
+  await releaseRearm(io, S2, 'tests pass') // a second release changes nothing
+  assert.equal((await goalFor(io, S2))?.updatedAt, stamped)
+  assert.equal((await readEvents(io)).length, events)
 })
 
 test('a refusal never flags a newer goal; a /goal typed by hand clears the flag', async () => {

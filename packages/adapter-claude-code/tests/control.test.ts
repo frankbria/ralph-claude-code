@@ -176,3 +176,12 @@ test('two quick resumes re-arm the native goal once', async ($, on) => {
 
   expect(ran).toEqual([`goal ${C}`, `goal ${C}`])
 })
+
+test('/ralph status still reports when the settle cannot be written', async ($, on) => {
+  world(on)
+  await $.command.run(slash('goal', C))
+  files.set(transcriptOf('s1'), { text: `${goalStatus(C, { met: true })}\n`, version: 1 })
+  engine.readOnly = true
+
+  expect((await $.command.run(ralph('status'))).text).toContain(`condition: ${C}`)
+})

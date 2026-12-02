@@ -88,7 +88,8 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
   const io = engineIO($)
   const key = sessionKey(AGENT, await $.session.id())
   if (sub === 'status') {
-    const goal = await settledGoal($, key)
+    // A settle that can't be written (read-only .ralph/) still leaves a report.
+    const goal = await settledGoal($, key).catch(() => goalFor(io, key))
     await refreshStatus($, key)
     return statusReport(goal, await usage($))
   }

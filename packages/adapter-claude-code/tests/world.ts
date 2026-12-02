@@ -11,7 +11,7 @@ export const registered: string[] = []
 /** Slash commands that reached the engine beneath the plugin (`name args`). */
 export const ran: string[] = []
 /** Switches a test flips: `refuse` names a command the engine then refuses. */
-export const engine: { refuse?: string } = {}
+export const engine: { refuse?: string; readOnly?: boolean } = {}
 /** The status line the plugin pinned last (undefined: none). */
 export const statusLines: (string | undefined)[] = []
 /** Context use as `$.session.usage()` answers it; a test moves it. */
@@ -32,6 +32,7 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   context.tokens = 212_000
   context.window = 1_000_000
   engine.refuse = undefined
+  engine.readOnly = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(rel(e.path)) }))
@@ -48,6 +49,7 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
     return { value: f.text.slice(offset, e.length === undefined ? undefined : offset + e.length) }
   })
   on('fs.write', (_, e) => {
+    if (engine.readOnly) throw new Error('EROFS: read-only file system')
     const current = files.get(rel(e.path))?.version ?? 0
     if (e.ifVersion !== undefined && e.ifVersion !== current) return { value: { isSet: false, version: current } }
     const version = nextVersion++
