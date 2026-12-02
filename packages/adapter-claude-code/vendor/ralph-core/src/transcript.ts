@@ -31,7 +31,8 @@ export function nativeGoalFromTranscript(text: string): NativeGoal {
     if (!line.includes('"goal_status"')) continue
     try {
       const attachment = (JSON.parse(line) as { attachment?: GoalStatusRecord }).attachment
-      if (attachment?.type === 'goal_status') last = attachment
+      // A record without a boolean `met` says nothing; it must not hide a verdict.
+      if (attachment?.type === 'goal_status' && typeof attachment.met === 'boolean') last = attachment
     } catch {
       // the first line of a ranged read can be cut
     }
@@ -48,7 +49,9 @@ export function nativeGoalFromTranscript(text: string): NativeGoal {
  */
 export const TRANSCRIPT_CHUNK = 2 ** 20
 // Each step also re-reads the whole step after it, so a record up to 1 MiB
-// long that a boundary cut is read whole (reads stay under $.fs's 4 MiB).
+// long that a boundary cut is read whole (reads stay under $.fs's 4 MiB). A
+// longer record, or a verdict more than 64 MiB back, reads as 'none'
+// (unknown), which callers treat as "still running".
 const OVERLAP = TRANSCRIPT_CHUNK
 export const TRANSCRIPT_SCAN_MAX = 64 * 2 ** 20
 

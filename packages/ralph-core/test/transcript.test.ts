@@ -33,6 +33,10 @@ test('a record without a condition still gives a state', () => {
   assert.deepEqual(read(JSON.stringify({ attachment: { type: 'goal_status', met: true } })), { state: 'met' })
 })
 
+test('a goal_status record without a boolean met is skipped, not read as active', () => {
+  assert.deepEqual(read(SET, MET, row({ met: 'yes' }), row({ reason: 'no verdict field' })), { state: 'met', condition: 'flag exists' })
+})
+
 test('the scan reads back from the end until a step holds a goal record', async () => {
   const pad = (n: number) => `${'{"type":"assistant"}'.padEnd(99, ' ')}\n`.repeat(n)
   // A verdict, then 2.5 MiB of later work.

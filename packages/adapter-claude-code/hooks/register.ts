@@ -29,11 +29,12 @@ let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | und
 async function rearm($: EngineInterface, key: string, condition: string) {
   const io = engineIO($)
   try {
-    // The timer ran after the hook: a /goal clear (or a new goal) may have come first.
+    // The timer ran after the hook: another /clear may have moved the session
+    // on, or a /goal clear (or a new goal) come first. The record is read last,
+    // right before the run, to keep that window small.
+    if (sessionKey(AGENT, await $.session.id()) !== key) return
     const goal = await goalFor(io, key)
     if (goal?.state !== 'active' || goal.condition !== condition) return
-    // ...or another /clear moved the session on: this goal belongs to the session it names.
-    if (sessionKey(AGENT, await $.session.id()) !== key) return
     await $.command.run({ command: 'goal', args: condition })
     // The goal is armed now; a lost log line must not read as a failed re-arm.
     await appendEvent(io, { event: 'rearmed', key, condition }).catch(() => undefined)
