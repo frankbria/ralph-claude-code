@@ -12,7 +12,7 @@ code; moving the bash loop to legacy/ is M6.
 - [x] CI `packages` job: typecheck, node:test, `claude plugin validate`, `claude plugin test`
 - [x] package READMEs state contracts; CLAUDE.md + README
 
-## #410 [P2.2] Capture and persist the goal per session
+## #410 [P2.2] Capture and persist the goal per session (done)
 - `command.run` on `goal`: condition → `.ralph/goal.json` under `claude-code:<sessionId>`; `clear` → `cleared`
 - writes are compare-and-swap (`ifVersion`) so concurrent sessions never drop each other's goal
 - every change appended to `.ralph/events.jsonl`

@@ -8,6 +8,10 @@ let nextVersion = 1
 export const session = { id: 's1' }
 /** Commands the plugin registered, in order. */
 export const registered: string[] = []
+/** Slash commands that reached the engine beneath the plugin (`name args`). */
+export const ran: string[] = []
+/** Toasts the plugin raised. */
+export const toasts: string[] = []
 
 // The engine hands fs hooks absolute paths; tests name files from the repo root.
 const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : path)
@@ -16,6 +20,8 @@ export function world(on: On, seed: Record<string, string> = {}) {
   files.clear()
   session.id = 's1'
   registered.length = 0
+  ran.length = 0
+  toasts.length = 0
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(rel(e.path)) }))
@@ -36,13 +42,27 @@ export function world(on: On, seed: Record<string, string> = {}) {
     files.set(rel(e.path), { text: e.text, version })
     return { value: e.ifVersion === undefined ? undefined : { isSet: true, version } }
   })
-  on('session.id', () => ({ value: session.id }))
+  on('session.id', () => {
+    // A test sets the id to 'unavailable' to make the engine refuse it.
+    if (session.id === 'unavailable') throw new Error('no session yet')
+    return { value: session.id }
+  })
   on('command.register', (_, e) => (registered.push(e.name), { value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.run', (_, e) => (ran.push(`${e.command} ${e.args}`.trim()), { text: '' }))
+  on('ui.toast', (_, e) => (toasts.push(e.text), { value: undefined }))
 }
 
-export const ralph = (args: string): CommandRunInput => ({
-  command: 'ralph',
+/** The session's goal.json, parsed; the events logged so far. */
+export const goals = () => JSON.parse(files.get('.ralph/goal.json')?.text ?? '{"goals":{}}').goals as Record<string, { condition: string; state: string; sessionId: string }>
+export const events = () =>
+  (files.get('.ralph/events.jsonl')?.text ?? '').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as { event: string; key?: string; during?: string })
+
+export const ralph = (args: string): CommandRunInput => slash('ralph', args)
+
+/** A slash command as the person types it. */
+export const slash = (command: string, args = ''): CommandRunInput => ({
+  command,
   args,
   origin: { kind: 'composer' },
   presentation: { isFullscreen: false, columns: 80 },
