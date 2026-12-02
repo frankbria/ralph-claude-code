@@ -13,6 +13,9 @@ What the plugin hooks and does in a session:
 |---|---|
 | `session.start` | registers the `/ralph` command |
 | `command.run` on `goal` | records what `/goal` did in `.ralph/goal.json` under `claude-code:<sessionId>` (a condition → `active`, `clear` → `cleared`, bare `/goal` → nothing) and appends the change to `.ralph/events.jsonl`, **before** the native `/goal` runs. A failure (e.g. an unreadable `goal.json`, which is never overwritten) is toasted and logged as `failed`; the native `/goal` runs regardless |
+| `session.end` (`reason: clear`) | for an `active` goal, reads the old session's transcript tail (1 MiB) for its last `goal_status` record, while `$.session` still answers for the old session |
+| `classic.SessionStart` (`source: clear`) | settles the old goal (`carryGoalAcrossClear`): shown **met** or **cleared** in the transcript → marked so, never re-armed; still active → moved to `claude-code:<newId>` and re-armed with `$.command.run({ command: 'goal', args })` from a timer (not inside the hook, ADR 0003). Logs `carried`, then `rearmed` (or `failed`, toasted). A goal Ralph has as `cleared`/`met` is never re-armed |
+| `classic.SessionStart` (`source: compact`) | the native goal survives compaction (M0 U9): logs `compacted` with the goal's state and runs nothing |
 | `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): prints this session's goal from `.ralph/goal.json`, or that there is none |
 
 It reads and writes files only under `.ralph/` through `$.fs` (writes are

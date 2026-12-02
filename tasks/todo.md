@@ -17,7 +17,7 @@ code; moving the bash loop to legacy/ is M6.
 - writes are compare-and-swap (`ifVersion`) so concurrent sessions never drop each other's goal
 - every change appended to `.ralph/events.jsonl`
 
-## #411 [P2.3] Restore after /clear or /compact
+## #411 [P2.3] Restore after /clear or /compact (done)
 - `session.end` (clear, old id) → `classic.SessionStart` (source clear, new id): move an active goal to the new key, re-arm with `$.command.run({command:'goal'})` from a timer
 - before re-arming, read the old transcript's last `goal_status` (U8): met/cleared → mark, never re-arm
 - `source: compact`: same session, goal kept natively; only re-check the record
