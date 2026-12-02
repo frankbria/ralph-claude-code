@@ -7,7 +7,7 @@ export interface FileVersion {
   text: string
   /**
    * Opaque: hand it back as `ifVersion`, never order or count by it. A whole
-   * number above 0.
+   * number above 0, meaningful only to the IO that returned it.
    */
   version: number
 }

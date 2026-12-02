@@ -1,4 +1,4 @@
-import type { GoalState, IO } from '../../context-packet/src/index.ts'
+import type { GoalState, GoalStatus, IO } from '../../context-packet/src/index.ts'
 
 export const GOAL_FILE = '.ralph/goal.json'
 
@@ -23,11 +23,15 @@ export const sessionKey = (agent: string, sessionId: string): string => `${agent
 
 const empty = (): GoalFile => ({ version: 1, goals: {} })
 
+const STATES: readonly string[] = ['active', 'paused', 'met', 'cleared'] satisfies GoalStatus[]
+
+// The fields Ralph reads; the timestamps and sessionId are informational.
 const isRecord = (g: unknown): g is GoalRecord =>
   !!g &&
   typeof (g as GoalRecord).condition === 'string' &&
-  typeof (g as GoalRecord).state === 'string' &&
-  Number.isInteger((g as GoalRecord).rotations)
+  STATES.includes((g as GoalRecord).state) &&
+  Number.isInteger((g as GoalRecord).rotations) &&
+  (g as GoalRecord).rotations >= 0
 
 /**
  * Parses goal.json text. Anything unreadable (bad JSON, another schema

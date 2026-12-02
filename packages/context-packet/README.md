@@ -17,7 +17,8 @@ published.
   - `write(path, text, { ifVersion? })` → `true` when written. With
     `ifVersion` it writes only while the file stands at that version (`0`:
     only while absent) and resolves `false` on a miss, writing nothing. The
-    version is opaque: hand it back, never compare or order by it.
+    version is opaque: hand it back to the same `IO`, never compare or order
+    by it.
   - `now()` → the current time, ISO-8601.
 - **`GoalState`**: `{ condition, state }`, `state` one of `active`,
   `paused`, `met`, `cleared` (`met` and `cleared` are final).

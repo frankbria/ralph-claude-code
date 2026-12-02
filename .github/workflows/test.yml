@@ -97,7 +97,9 @@ jobs:
         fi
 
     - name: Install Claude Code
-      # The version the plugin was verified on (ADR 0003 pins the minimum)
+      # The version the plugin was verified on (ADR 0003 pins the minimum).
+      # Bump by hand after re-running the spike/m0 drive scripts on the new
+      # release; Dependabot here covers GitHub Actions only.
       run: npm install -g @anthropic-ai/claude-code@2.1.333
 
     - name: Validate and test the plugin

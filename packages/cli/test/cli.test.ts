@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -60,5 +60,13 @@ test('status with no goal file, and an unknown command', async () => {
 test('runs as a script', async () => {
   const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
   const { stdout } = await promisify(execFile)(process.execPath, [main, 'status', await repo()])
+  assert.equal(stdout, 'ralph: no goals recorded\n')
+})
+
+test('runs through a symlink', async () => {
+  const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
+  const link = join(await repo(), 'ralph.ts')
+  await symlink(main, link)
+  const { stdout } = await promisify(execFile)(process.execPath, [link, 'status', await repo()])
   assert.equal(stdout, 'ralph: no goals recorded\n')
 })

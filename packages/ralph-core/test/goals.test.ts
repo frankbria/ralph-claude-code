@@ -41,8 +41,9 @@ test('status reports the goal, its state and rotations, or that there is none', 
   assert.equal(statusReport(record), 'goal active\ncondition: all tests in test/auth pass\nrotations: 2')
 })
 
-test('an entry without an integer rotations count is dropped', () => {
-  for (const rotations of [undefined, '1', 1.5, { toString: null }]) {
+test('an entry without a known state or a whole rotations count is dropped', () => {
+  assert.deepEqual(parseGoals(JSON.stringify({ version: 1, goals: { s: { ...record, state: 'done' } } })).goals, {})
+  for (const rotations of [undefined, '1', 1.5, -1, { toString: null }]) {
     const goals = { 'claude-code:s1': { ...record, rotations } }
     assert.deepEqual(parseGoals(JSON.stringify({ version: 1, goals })).goals, {}, JSON.stringify(rotations) ?? "undefined")
   }

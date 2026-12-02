@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // ralph CLI: reads Ralph's state outside a Claude Code session.
 //   node packages/cli/src/main.ts status [repo]
+import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 import type { IO } from '../../context-packet/src/index.ts'
@@ -18,7 +19,9 @@ export async function run(args: string[], io: (root: string) => IO = nodeIO): Pr
   return { out: rows.length ? rows.join('\n') : 'ralph: no goals recorded', code: 0 }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+// realpath: run through a symlink, argv[1] keeps the link while import.meta.url resolves it.
+const invoked = process.argv[1] ? pathToFileURL(realpathSync(process.argv[1])).href : ''
+if (import.meta.url === invoked) {
   const { out, code } = await run(process.argv.slice(2))
   console.log(out)
   process.exitCode = code
