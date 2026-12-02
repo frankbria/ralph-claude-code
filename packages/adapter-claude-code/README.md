@@ -11,16 +11,40 @@ What the plugin hooks and does in a session:
 
 | Event | What Ralph does |
 |---|---|
-| `session.start` | registers the `/ralph` command |
+| `session.start` | registers the `/ralph` command; draws the status line |
 | `command.run` on `goal` | records what `/goal` did in `.ralph/goal.json` under `claude-code:<sessionId>` (a condition → `active`, `clear` → `cleared`, bare `/goal` → nothing) and appends the change to `.ralph/events.jsonl`, **before** the native `/goal` runs. A failure (e.g. an unreadable `goal.json`, which is never overwritten) is toasted and logged as `failed`; the native `/goal` runs regardless |
 | `session.end` (`reason: clear`) | for an `active` goal, reads the old session's transcript back from the end (1 MiB steps that each re-read the step after, at most 64 MiB) until a `goal_status` record turns up, while `$.session` still answers for the old session |
 | `classic.SessionStart` (`source: clear`) | settles the old goal (`carryGoalAcrossClear`): shown **met** or **cleared** in the transcript → marked so, never re-armed; still active → moved to `claude-code:<newId>` and re-armed with `$.command.run({ command: 'goal', args })` from a timer (not inside the hook, ADR 0003), which first re-checks that the goal is still active (a `/goal clear` in between wins). Logs `carried`, then `rearmed` (or `failed`, toasted). A goal Ralph has as `cleared`/`met` is never re-armed |
 | `classic.SessionStart` (`source: compact`) | the native goal survives compaction (M0 U9): logs `compacted` with the goal's state and runs nothing |
-| `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): prints this session's goal from `.ralph/goal.json`, or that there is none |
+| `turn.complete` (main thread only) | settles an `active`/`paused` goal from the transcript (the native verdict `met`, or a native clear → marked so) and redraws the status line with the exact context use (M0 U5) |
+| `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): the goal, its state (settled from the transcript first), context use and rotation count. `/ralph pause`: an `active` goal becomes `paused`, so Ralph neither re-arms it after `/clear` nor (M2) rotates; the native `/goal` is not touched. `/ralph resume`: back to `active`; when a `/clear` ended the native goal while paused, it is re-armed from a timer |
+
+**Status line** (`$.ui.status`): `ralph: goal active · ctx 212K/1M · rotation 3`
+(`ctx ?/1M` right after a compaction, when the engine has no count yet); no
+line when the session has no goal. Redrawn on `/goal`, `/ralph`, `/clear`,
+`/compact`, session start and every main-thread turn.
 
 It reads and writes files only under `.ralph/` through `$.fs` (writes are
 compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls,
 runs no processes and never approves a tool call (vision §8).
+
+## Known limits
+
+- A re-arm the engine refuses is toasted and logged as `failed`; the goal
+  keeps `needsRearm`, and `/ralph resume` retries it. A process that dies
+  between claiming the re-arm and running `/goal` loses it: run `/goal
+  <condition>` by hand. A `/ralph pause` in that same instant leaves a native
+  goal running under a `paused` record (pause never touches the native goal).
+- The per-turn settle reads the transcript's last 1 MiB: a verdict followed
+  by more than 1 MiB within the same turn shows on the status line only after
+  `/ralph status` or `/clear` (full scan).
+- A met verdict more than 64 MiB back in the transcript (or one goal record
+  over 1 MiB) reads as unknown at `/clear`; the per-turn settle normally marks
+  the goal met long before that, otherwise Ralph re-arms it from its record.
+- The native goal's own pause (after repeated unmet checks) leaves no
+  `goal_status` record (M0 U8), so Ralph still shows it as `active`.
+- The transcript records Ralph reads are private to Claude Code; re-check
+  them (spike/m0 drive scripts) before moving the Claude Code pin.
 
 ## Run it
 

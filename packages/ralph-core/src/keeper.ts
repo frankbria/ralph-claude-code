@@ -27,7 +27,15 @@ export async function onGoalCommand(io: IO, key: string, sessionId: string, args
       goal = { ...prev, state: 'cleared', updatedAt: io.now() }
       event = { event: 'cleared', key, condition: prev.condition }
     } else {
-      if (prev?.condition === arg && (prev.state === 'active' || prev.state === 'paused')) return false
+      if (prev?.condition === arg && (prev.state === 'active' || prev.state === 'paused')) {
+        if (!prev.needsRearm) return false
+        // The user armed the native goal again by hand: nothing is left to re-arm.
+        const { needsRearm: _, ...armed } = prev
+        goal = armed
+        event = { event: 'rearmed', key, condition: arg, via: 'user' }
+        file.goals[key] = goal
+        return true
+      }
       const now = io.now()
       goal = { sessionId, condition: arg, state: 'active', createdAt: now, updatedAt: now, rotations: 0 }
       event = { event: 'captured', key, condition: arg, ...(prev && prev.condition !== arg ? { replaced: prev.condition } : {}) }

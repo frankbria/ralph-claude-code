@@ -5,18 +5,17 @@
 import type { IO } from '../../context-packet/src/index.ts'
 import { updateGoals, type GoalRecord } from './goals.ts'
 import { appendEvent, type RalphEvent } from './store.ts'
-import type { NativeGoal } from './transcript.ts'
-
-/** Conditions compared as text, whatever whitespace each side kept. */
-const sameCondition = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
+import { nativeEnding, type NativeGoal } from './transcript.ts'
 
 /**
  * Settles the old session's goal after a /clear. `native` is what the old
  * session's transcript said last about its goal: when it shows the goal met
  * or cleared (by the user, or before Ralph heard of it) the record is marked
- * so and stays put. An active goal moves to the new session's key, keeping
- * its history, and is returned: the caller re-arms it. A goal Ralph already
- * has as met or cleared is never returned.
+ * so and stays put. An active or paused goal moves to the new session's
+ * key, keeping its history and marked `needsRearm` (the native goal ended
+ * with the old session), and is returned: the caller re-arms it when it is
+ * active; a paused one waits for /ralph resume. A goal Ralph already has as
+ * met or cleared is never returned.
  */
 export async function carryGoalAcrossClear(
   io: IO,
@@ -30,9 +29,9 @@ export async function carryGoalAcrossClear(
     carried = undefined
     event = undefined
     const prev = file.goals[fromKey]
-    if (prev?.state !== 'active') return false
-    const ending = native.state === 'met' || native.state === 'cleared' ? native.state : undefined
-    if (ending && (native.condition === undefined || sameCondition(native.condition, prev.condition))) {
+    if (prev?.state !== 'active' && prev?.state !== 'paused') return false
+    const ending = nativeEnding(native, prev.condition)
+    if (ending) {
       file.goals[fromKey] = { ...prev, state: ending, updatedAt: io.now() }
       event = { event: ending, key: fromKey, condition: prev.condition, via: 'transcript' }
       return true
@@ -44,7 +43,8 @@ export async function carryGoalAcrossClear(
       event = { event: 'cleared', key: fromKey, condition: prev.condition, via: 'superseded' }
       return true
     }
-    carried = { ...prev, sessionId: to.sessionId, updatedAt: io.now() }
+    // A paused goal moves too, but Ralph doesn't re-arm it: resume will.
+    carried = { ...prev, sessionId: to.sessionId, updatedAt: io.now(), needsRearm: true }
     delete file.goals[fromKey]
     file.goals[to.key] = carried
     // `native` says whether the transcript backed the re-arm ('none': unread or no record).

@@ -8,14 +8,23 @@ import {
   carryGoalAcrossClear,
   goalFor,
   onGoalCommand,
+  claimRearm,
+  pauseGoal,
+  releaseRearm,
+  resumeGoal,
   sessionKey,
+  settleGoal,
+  statusLine,
   statusReport,
+  TRANSCRIPT_CHUNK,
+  type ContextUsage,
+  type GoalRecord,
   type NativeGoal,
 } from '../vendor/ralph-core/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
 
 const AGENT = 'claude-code'
-const USAGE = 'usage: /ralph status'
+const USAGE = 'usage: /ralph status | pause | resume'
 
 // A /clear raises session.end (old id) then classic.SessionStart (new id),
 // 11–173 ms apart (M0 U4). The old session's goal, as Ralph and its
@@ -26,27 +35,92 @@ let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | und
 
 // Re-arms the native goal in the new session. Run from a timer: $.command.run
 // is refused or blocks inside some hooks (ADR 0003, H3 step 4).
-async function rearm($: EngineInterface, key: string, condition: string) {
+async function rearm($: EngineInterface, key: string, condition: string): Promise<void> {
   const io = engineIO($)
+  let claimed = false
   try {
     // The timer ran after the hook: another /clear may have moved the session
-    // on, or a /goal clear (or a new goal) come first. The record is read last,
-    // right before the run, to keep that window small.
+    // on, a /goal clear, a new goal or a pause come first, or another re-arm
+    // got here first. Claiming `needsRearm` (compare-and-swap) settles all of
+    // it right before the run: only an active goal still waiting is armed, once.
     if (sessionKey(AGENT, await $.session.id()) !== key) return
-    const goal = await goalFor(io, key)
-    if (goal?.state !== 'active' || goal.condition !== condition) return
+    claimed = await claimRearm(io, key, condition)
+    if (!claimed) return
     await $.command.run({ command: 'goal', args: condition })
     // The goal is armed now; a lost log line must not read as a failed re-arm.
     await appendEvent(io, { event: 'rearmed', key, condition }).catch(() => undefined)
   } catch (err) {
-    $.ui.toast(`ralph: could not re-arm the goal after /clear: ${String(err)}`)
+    // Refused: the goal still needs arming, so /ralph resume can retry it.
+    if (claimed) await releaseRearm(io, key, condition).catch(() => undefined)
+    $.ui.toast(`ralph: could not re-arm the goal (retry with /ralph resume): ${String(err)}`)
     await appendEvent(io, { event: 'failed', key, during: 'rearm', reason: String(err) }).catch(() => undefined)
   }
 }
 
+async function usage($: EngineInterface): Promise<ContextUsage | undefined> {
+  try {
+    const { context } = await $.session.usage()
+    return { tokens: context.tokens, window: context.window }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The session's goal, brought in line with what the transcript says (met or
+ * cleared natively). `maxBytes` bounds how far back the transcript is read.
+ */
+async function settledGoal($: EngineInterface, key: string, maxBytes?: number) {
+  const io = engineIO($)
+  const goal = await goalFor(io, key)
+  if (goal?.state !== 'active' && goal?.state !== 'paused') return goal
+  return settleGoal(io, key, await readNativeGoal($, maxBytes))
+}
+
+// The status line: `ralph: goal active · ctx 212K/1M · rotation 3` (the engine
+// adds `ralph: `). It keeps showing a met or cleared goal until a new /goal;
+// a session with no goal on record has none.
+async function refreshStatus($: EngineInterface, key: string, goal?: GoalRecord) {
+  $.ui.status(statusLine(goal ?? (await goalFor(engineIO($), key)), await usage($)))
+}
+
+async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
+  const io = engineIO($)
+  const key = sessionKey(AGENT, await $.session.id())
+  if (sub === 'status') {
+    // A settle that can't be written (read-only .ralph/) still leaves a report.
+    const goal = await settledGoal($, key).catch(() => goalFor(io, key))
+    await refreshStatus($, key)
+    return statusReport(goal, await usage($))
+  }
+  // Settled first, so a goal the evaluator already judged met can't be paused.
+  const before = await settledGoal($, key)
+  if (!before) return 'no goal recorded for this session'
+  if (sub === 'pause') {
+    if (before.state !== 'active') return `goal ${before.state}: nothing to pause`
+    await pauseGoal(io, key)
+    await refreshStatus($, key)
+    return 'paused: Ralph will not re-arm or rotate this goal until /ralph resume; the native /goal keeps running'
+  }
+  // An active goal still flagged lost its re-arm (refused): resume retries it.
+  if (before.state !== 'paused' && !(before.state === 'active' && before.needsRearm)) return `goal ${before.state}: nothing to resume`
+  const { goal, rearm: needsRearm } = await resumeGoal(io, key)
+  await refreshStatus($, key)
+  // A /clear while paused ended the native goal; re-arm it from a timer (refused inside a command hook).
+  if (goal && needsRearm) $.clock.after(0, () => rearm($, key, goal.condition))
+  return needsRearm ? 'resumed: re-arming the goal /clear ended while paused' : 'resumed'
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'ralph', description: 'Ralph, the /goal companion: show the goal it keeps', argumentHint: 'status' })
+    await $.command.register({
+      name: 'ralph',
+      description: 'Ralph, the /goal companion: status, pause or resume the goal it keeps',
+      argumentHint: 'status | pause | resume',
+    })
+    // The id lookup sits inside the catch too, so a failed lookup is not a failed hook
+    // (the engine would skip the hook and go on, but log it as failed).
+    await (async () => refreshStatus($, sessionKey(AGENT, await $.session.id())))().catch(() => undefined)
     return next(e)
   })
 
@@ -59,6 +133,7 @@ export const register: Register = on => {
       const sessionId = await $.session.id()
       key = sessionKey(AGENT, sessionId)
       await onGoalCommand(io, key, sessionId, e.args)
+      await refreshStatus($, key)
     } catch (err) {
       $.ui.toast(`ralph: could not record the goal: ${String(err)}`)
       await appendEvent(io, { event: 'failed', key, during: 'goal', reason: String(err) }).catch(() => undefined)
@@ -73,8 +148,8 @@ export const register: Register = on => {
       // transcript); the start awaits the same promise should it come first.
       pendingClear = (async () => {
         const goal = await goalFor(engineIO($), key)
-        // Only an active goal needs the transcript's word (1 MiB read).
-        if (goal?.state !== 'active') return undefined
+        // Only a goal still running (or paused) needs the transcript's word.
+        if (goal?.state !== 'active' && goal?.state !== 'paused') return undefined
         return { key, native: await readNativeGoal($) }
       })().catch(() => undefined)
       await pendingClear
@@ -93,7 +168,8 @@ export const register: Register = on => {
         const to = { key: sessionKey(AGENT, e.session_id), sessionId: e.session_id }
         try {
           const goal = await carryGoalAcrossClear(io, ended.key, to, ended.native)
-          if (goal) $.clock.after(0, () => rearm($, to.key, goal.condition))
+          // A paused goal moves without re-arming: /ralph resume will.
+          if (goal?.state === 'active') $.clock.after(0, () => rearm($, to.key, goal.condition))
         } catch (err) {
           $.ui.toast(`ralph: could not restore the goal after /clear: ${String(err)}`)
           await appendEvent(io, { event: 'failed', key: to.key, during: 'clear', reason: String(err) }).catch(() => undefined)
@@ -105,13 +181,28 @@ export const register: Register = on => {
       const goal = await goalFor(io, key)
       if (goal) await appendEvent(io, { event: 'compacted', key, state: goal.state }).catch(() => undefined)
     }
+    await refreshStatus($, sessionKey(AGENT, e.session_id)).catch(() => undefined)
     return next(e)
+  })
+
+  // Each main-thread turn: settle the record from the native goal's verdict
+  // and redraw the status line with the context use now exact (M0 U5).
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined) {
+      // This turn's verdict sits at the end: one 1 MiB step, so a session with
+      // no goal record (a goal paused across /clear) is never scanned deep.
+      await (async () => {
+        const key = sessionKey(AGENT, await $.session.id())
+        await refreshStatus($, key, await settledGoal($, key, TRANSCRIPT_CHUNK))
+      })().catch(() => undefined)
+    }
+    return result
   })
 
   on('command.run', { command: 'ralph' }, async ($, e) => {
     const sub = e.args.trim().split(/\s+/)[0] || 'status'
-    if (sub !== 'status') return { text: `unknown subcommand "${sub}"\n${USAGE}` }
-    const goal = await goalFor(engineIO($), sessionKey(AGENT, await $.session.id()))
-    return { text: statusReport(goal) }
+    if (!['status', 'pause', 'resume'].includes(sub)) return { text: `unknown subcommand "${sub}"\n${USAGE}` }
+    return { text: await ralphCommand($, sub) }
   })
 }

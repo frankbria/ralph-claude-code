@@ -22,7 +22,7 @@ code; moving the bash loop to legacy/ is M6.
 - before re-arming, read the old transcript's last `goal_status` (U8): met/cleared → mark, never re-arm
 - `source: compact`: same session, goal kept natively; only re-check the record
 
-## #413 [P2.4] /ralph status, pause, resume + status line
+## #413 [P2.4] /ralph status, pause, resume + status line (done)
 - status: goal, state, context usage, rotation count
 - pause/resume: Ralph stops re-arming/rotating; native goal untouched
 - status line `ralph: goal active · ctx 212K/1M · rotation 3`

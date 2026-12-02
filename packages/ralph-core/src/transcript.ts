@@ -59,10 +59,15 @@ export const TRANSCRIPT_SCAN_MAX = 64 * 2 ** 20
  * The native goal from the end of a transcript of `size` bytes, read back in
  * overlapping 1 MiB steps (`read(offset, length)`) until a step holds a
  * `goal_status` record, so a verdict far behind later work still counts.
- * Looks back at most 64 MiB; 'none' past that, or when nothing is found.
+ * Looks back about `maxBytes` (64 MiB), in whole 1 MiB steps (a smaller
+ * `maxBytes` still reads one); 'none' past that, or when nothing is found.
  */
-export async function scanNativeGoal(size: number, read: (offset: number, length: number) => Promise<string>): Promise<NativeGoal> {
-  for (let end = size; end > 0 && size - end < TRANSCRIPT_SCAN_MAX; ) {
+export async function scanNativeGoal(
+  size: number,
+  read: (offset: number, length: number) => Promise<string>,
+  maxBytes = TRANSCRIPT_SCAN_MAX,
+): Promise<NativeGoal> {
+  for (let end = size; end > 0 && size - end < maxBytes; ) {
     const start = Math.max(0, end - TRANSCRIPT_CHUNK)
     // The overlap re-reads the line a step boundary cut, whole.
     const native = nativeGoalFromTranscript(await read(start, Math.min(end + OVERLAP, size) - start))
@@ -70,4 +75,16 @@ export async function scanNativeGoal(size: number, read: (offset: number, length
     end = start
   }
   return { state: 'none' }
+}
+
+/** Conditions compared as text, whatever whitespace each side kept. */
+const sameCondition = (a: string, b: string): boolean => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim()
+
+/**
+ * How the native goal ended, when the transcript shows this goal (the same
+ * condition, or a record naming none) met or cleared; otherwise undefined.
+ */
+export function nativeEnding(native: NativeGoal, condition: string): 'met' | 'cleared' | undefined {
+  if (native.state !== 'met' && native.state !== 'cleared') return undefined
+  return native.condition === undefined || sameCondition(native.condition, condition) ? native.state : undefined
 }
