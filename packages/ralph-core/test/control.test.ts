@@ -90,9 +90,9 @@ test('token counts read as K and M', () => {
 
 test('the status line shows state, context and rotations; nothing without a goal', () => {
   const goal = { sessionId: 's1', condition: 'c', state: 'active' as const, createdAt: '', updatedAt: '', rotations: 3 }
-  assert.equal(statusLine(goal, { tokens: 212_000, window: 1_000_000 }), 'ralph: goal active · ctx 212K/1M · rotation 3')
-  assert.equal(statusLine({ ...goal, state: 'paused' }, { window: 200_000 }), 'ralph: goal paused · ctx ?/200K · rotation 3')
-  assert.equal(statusLine(goal, undefined), 'ralph: goal active · rotation 3')
+  assert.equal(statusLine(goal, { tokens: 212_000, window: 1_000_000 }), 'goal active · ctx 212K/1M · rotation 3')
+  assert.equal(statusLine({ ...goal, state: 'paused' }, { window: 200_000 }), 'goal paused · ctx ?/200K · rotation 3')
+  assert.equal(statusLine(goal, undefined), 'goal active · rotation 3')
   assert.equal(statusLine(undefined, { tokens: 1, window: 2 }), undefined)
 })
 

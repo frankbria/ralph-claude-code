@@ -75,13 +75,13 @@ test('the status line shows goal state, context and rotations, and follows chang
   world(on)
 
   await $.command.run(slash('goal', C))
-  expect(statusLines.at(-1)).toBe('ralph: goal active · ctx 212K/1M · rotation 0')
+  expect(statusLines.at(-1)).toBe('goal active · ctx 212K/1M · rotation 0')
   await $.command.run(ralph('pause'))
-  expect(statusLines.at(-1)).toBe('ralph: goal paused · ctx 212K/1M · rotation 0')
+  expect(statusLines.at(-1)).toBe('goal paused · ctx 212K/1M · rotation 0')
 
   context.tokens = undefined // absent right after a compaction (M0 U5)
   await $.turn.complete(turnEnd)
-  expect(statusLines.at(-1)).toBe('ralph: goal paused · ctx ?/1M · rotation 0')
+  expect(statusLines.at(-1)).toBe('goal paused · ctx ?/1M · rotation 0')
 })
 
 test('a turn whose verdict is met marks the goal met on the status line', async ($, on) => {
@@ -92,7 +92,7 @@ test('a turn whose verdict is met marks the goal met on the status line', async 
   await $.turn.complete(turnEnd)
 
   expect(goals()['claude-code:s1']?.state).toBe('met')
-  expect(statusLines.at(-1)).toBe('ralph: goal met · ctx 212K/1M · rotation 0')
+  expect(statusLines.at(-1)).toBe('goal met · ctx 212K/1M · rotation 0')
 })
 
 test('a subagent turn changes nothing; no goal means no status line', async ($, on) => {

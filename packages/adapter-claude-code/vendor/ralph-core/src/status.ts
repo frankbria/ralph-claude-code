@@ -40,5 +40,6 @@ export function statusReport(goal: GoalRecord | undefined, usage?: ContextUsage)
 export function statusLine(goal: GoalRecord | undefined, usage: ContextUsage | undefined): string | undefined {
   if (!goal) return undefined
   const ctx = context(usage)
-  return [`ralph: goal ${display(goal.state)}`, ...(ctx ? [`ctx ${ctx}`] : []), `rotation ${goal.rotations}`].join(' · ')
+  // The engine shows it as `ralph: …`, prefixed with the plugin name.
+  return [`goal ${display(goal.state)}`, ...(ctx ? [`ctx ${ctx}`] : []), `rotation ${goal.rotations}`].join(' · ')
 }
