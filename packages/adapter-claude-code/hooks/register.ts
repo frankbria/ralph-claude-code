@@ -8,8 +8,9 @@ import {
   carryGoalAcrossClear,
   goalFor,
   onGoalCommand,
-  markRearmed,
+  claimRearm,
   pauseGoal,
+  releaseRearm,
   resumeGoal,
   sessionKey,
   settleGoal,
@@ -36,19 +37,22 @@ let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | und
 // is refused or blocks inside some hooks (ADR 0003, H3 step 4).
 async function rearm($: EngineInterface, key: string, condition: string): Promise<void> {
   const io = engineIO($)
+  let claimed = false
   try {
     // The timer ran after the hook: another /clear may have moved the session
-    // on, or a /goal clear (or a new goal) come first. The record is read last,
-    // right before the run, to keep that window small.
+    // on, a /goal clear, a new goal or a pause come first, or another re-arm
+    // got here first. Claiming `needsRearm` (compare-and-swap) settles all of
+    // it right before the run: only an active goal still waiting is armed, once.
     if (sessionKey(AGENT, await $.session.id()) !== key) return
-    const goal = await goalFor(io, key)
-    if (goal?.state !== 'active' || goal.condition !== condition) return
+    claimed = await claimRearm(io, key, condition)
+    if (!claimed) return
     await $.command.run({ command: 'goal', args: condition })
     // The goal is armed now; a lost log line must not read as a failed re-arm.
-    await markRearmed(io, key).catch(() => undefined)
     await appendEvent(io, { event: 'rearmed', key, condition }).catch(() => undefined)
   } catch (err) {
-    $.ui.toast(`ralph: could not re-arm the goal after /clear: ${String(err)}`)
+    // Refused: the goal still needs arming, so /ralph resume can retry it.
+    if (claimed) await releaseRearm(io, key).catch(() => undefined)
+    $.ui.toast(`ralph: could not re-arm the goal (retry with /ralph resume): ${String(err)}`)
     await appendEvent(io, { event: 'failed', key, during: 'rearm', reason: String(err) }).catch(() => undefined)
   }
 }
@@ -98,7 +102,7 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
     return 'paused: Ralph will not re-arm or rotate this goal until /ralph resume; the native /goal keeps running'
   }
   // An active goal still flagged lost its re-arm (refused): resume retries it.
-  if (before.state !== 'paused' && !(before.state === 'active' && before.rearmOnResume)) return `goal ${before.state}: nothing to resume`
+  if (before.state !== 'paused' && !(before.state === 'active' && before.needsRearm)) return `goal ${before.state}: nothing to resume`
   const { goal, rearm: needsRearm } = await resumeGoal(io, key)
   await refreshStatus($, key)
   // A /clear while paused ended the native goal; re-arm it from a timer (refused inside a command hook).
@@ -185,12 +189,12 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined) {
-      const key = sessionKey(AGENT, await $.session.id())
       // This turn's verdict sits at the end: one 1 MiB step, so a session with
       // no goal record (a goal paused across /clear) is never scanned deep.
-      await settledGoal($, key, TRANSCRIPT_CHUNK)
-        .then(goal => refreshStatus($, key, goal))
-        .catch(() => undefined)
+      await (async () => {
+        const key = sessionKey(AGENT, await $.session.id())
+        await refreshStatus($, key, await settledGoal($, key, TRANSCRIPT_CHUNK))
+      })().catch(() => undefined)
     }
     return result
   })

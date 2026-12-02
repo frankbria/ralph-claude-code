@@ -149,3 +149,30 @@ test('a resume whose re-arm the engine refused can be retried with /ralph resume
   expect(ran).toEqual([`goal ${C}`, `goal ${C}`])
   expect((await $.command.run(ralph('resume'))).text).toBe('goal active: nothing to resume')
 })
+
+test('a goal paused after /clear but before the re-arm timer ran is re-armed on resume', async ($, on) => {
+  const clock = world(on)
+  await $.command.run(slash('goal', C))
+
+  await clear($, 's2')
+  await $.command.run(ralph('pause')) // before the timer
+  await clock.settle()
+  expect(ran).toEqual([`goal ${C}`])
+
+  expect((await $.command.run(ralph('resume'))).text).toContain('re-arming')
+  await clock.settle()
+  expect(ran).toEqual([`goal ${C}`, `goal ${C}`])
+})
+
+test('two quick resumes re-arm the native goal once', async ($, on) => {
+  const clock = world(on)
+  await $.command.run(slash('goal', C))
+  await $.command.run(ralph('pause'))
+  await clear($, 's2')
+
+  await $.command.run(ralph('resume'))
+  await $.command.run(ralph('resume'))
+  await clock.settle()
+
+  expect(ran).toEqual([`goal ${C}`, `goal ${C}`])
+})

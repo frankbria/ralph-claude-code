@@ -12,9 +12,10 @@ import { nativeEnding, type NativeGoal } from './transcript.ts'
  * session's transcript said last about its goal: when it shows the goal met
  * or cleared (by the user, or before Ralph heard of it) the record is marked
  * so and stays put. An active or paused goal moves to the new session's
- * key, keeping its history, and is returned: the caller re-arms it when it
- * is active (a paused one is marked `rearmOnResume`). A goal Ralph already
- * has as met or cleared is never returned.
+ * key, keeping its history and marked `needsRearm` (the native goal ended
+ * with the old session), and is returned: the caller re-arms it when it is
+ * active; a paused one waits for /ralph resume. A goal Ralph already has as
+ * met or cleared is never returned.
  */
 export async function carryGoalAcrossClear(
   io: IO,
@@ -43,7 +44,7 @@ export async function carryGoalAcrossClear(
       return true
     }
     // A paused goal moves too, but Ralph doesn't re-arm it: resume will.
-    carried = { ...prev, sessionId: to.sessionId, updatedAt: io.now(), ...(prev.state === 'paused' ? { rearmOnResume: true } : {}) }
+    carried = { ...prev, sessionId: to.sessionId, updatedAt: io.now(), needsRearm: true }
     delete file.goals[fromKey]
     file.goals[to.key] = carried
     // `native` says whether the transcript backed the re-arm ('none': unread or no record).

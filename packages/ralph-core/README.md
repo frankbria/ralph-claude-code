@@ -48,12 +48,17 @@ Private, not published.
   the old key. Otherwise an `active` record moves to the new key with its
   history (`createdAt`, `rotations`) and is returned for the caller to
   re-arm. A record already `met`/`cleared` is never returned.
-- **Pause / resume / settle** (`pauseGoal`, `resumeGoal`, `settleGoal`):
-  `active` ⇄ `paused` (logged `paused`/`resumed`); a paused goal carried across
-  `/clear` is marked `rearmOnResume`; `resumeGoal` returns `rearm: true`
-  while the flag stands (also for an `active` goal, so a refused re-arm can be
-  retried), and `markRearmed` clears it once the re-arm succeeded. `settleGoal` marks an `active`/`paused` goal `met`/`cleared` when the
-  transcript says so (`nativeEnding`, whitespace-insensitive condition match).
+- **Pause / resume / re-arm / settle** (`pauseGoal`, `resumeGoal`,
+  `claimRearm`, `releaseRearm`, `settleGoal`): `active` ⇄ `paused` (logged
+  `paused`/`resumed`). Every goal carried across `/clear` is marked
+  `needsRearm` (its native goal ended with the old session). A re-arm first
+  takes the flag with `claimRearm` (compare-and-swap: only for an `active`
+  goal with that condition, and only one of two racing re-arms), and
+  `releaseRearm` puts it back when the engine refuses. `resumeGoal` returns
+  `rearm: true` while the flag stands, also for an `active` goal, so a
+  refused re-arm can be retried. `settleGoal` marks an `active`/`paused` goal
+  `met`/`cleared` when the transcript says so (`nativeEnding`,
+  whitespace-insensitive condition match).
 - **Status** (`statusReport(goal, usage?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as
@@ -79,7 +84,7 @@ Private, not published.
   `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `MAX_RUNNING_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
   `readEvents`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
-  `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `markRearmed`, `settleGoal`,
+  `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`.
 
 ## Tests

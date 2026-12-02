@@ -5,10 +5,11 @@ import {
   carryGoalAcrossClear,
   formatTokens,
   goalFor,
-  markRearmed,
+  claimRearm,
   onGoalCommand,
   pauseGoal,
   readEvents,
+  releaseRearm,
   resumeGoal,
   settleGoal,
   statusLine,
@@ -54,22 +55,31 @@ test('an ended goal can be neither paused nor resumed', async () => {
   assert.equal((await resumeGoal(io, S1)).goal?.state, 'cleared')
 })
 
-test('a paused goal moves across /clear without re-arming, and resume re-arms it', async () => {
+test('a goal carried across /clear needs a re-arm that exactly one claim takes', async () => {
   const { io } = await active()
   await pauseGoal(io, S1)
+  const S2 = 'claude-code:s2'
 
-  const carried = await carryGoalAcrossClear(io, S1, { key: 'claude-code:s2', sessionId: 's2' }, { state: 'active', condition: 'tests pass' })
-
+  const carried = await carryGoalAcrossClear(io, S1, { key: S2, sessionId: 's2' }, { state: 'active', condition: 'tests pass' })
   assert.equal(carried?.state, 'paused')
-  assert.equal(carried?.rearmOnResume, true)
-  const resumed = await resumeGoal(io, 'claude-code:s2')
+  assert.equal(carried?.needsRearm, true)
+
+  // Paused: nothing may claim it yet.
+  assert.equal(await claimRearm(io, S2, 'tests pass'), false)
+  const resumed = await resumeGoal(io, S2)
   assert.equal(resumed.rearm, true)
   assert.equal(resumed.goal?.state, 'active')
-  // The flag stays until the re-arm succeeded, so a refused one can be retried.
-  assert.equal((await resumeGoal(io, 'claude-code:s2')).rearm, true)
-  await markRearmed(io, 'claude-code:s2')
-  assert.equal((await goalFor(io, 'claude-code:s2'))?.rearmOnResume, undefined)
-  assert.equal((await resumeGoal(io, 'claude-code:s2')).rearm, false)
+  // Still flagged until a claim, so a refused re-arm can be retried.
+  assert.equal((await resumeGoal(io, S2)).rearm, true)
+
+  assert.equal(await claimRearm(io, S2, 'another condition'), false)
+  const [a, b] = await Promise.all([claimRearm(io, S2, 'tests pass'), claimRearm(io, S2, 'tests pass')])
+  assert.equal(Number(a) + Number(b), 1)
+  assert.equal((await goalFor(io, S2))?.needsRearm, undefined)
+  assert.equal((await resumeGoal(io, S2)).rearm, false)
+
+  await releaseRearm(io, S2) // the engine refused it
+  assert.equal((await resumeGoal(io, S2)).rearm, true)
 })
 
 test('a resume whose event cannot be logged still reports the re-arm', async () => {

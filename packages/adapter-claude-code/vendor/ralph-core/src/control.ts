@@ -39,26 +39,42 @@ export async function pauseGoal(io: IO, key: string): Promise<GoalRecord | undef
 }
 
 /**
- * Resumes a paused goal. `rearm` is true while a /clear has ended the native
- * goal and no re-arm has succeeded since (`rearmOnResume`), so the caller
- * must re-arm it and then call `markRearmed`; an active goal still flagged is
- * returned with `rearm` too, so a refused re-arm can be retried.
+ * Resumes a paused goal. `rearm` is true while the native goal still needs
+ * arming (`needsRearm`: a /clear ended it and no re-arm has succeeded since),
+ * also for an active goal, so a refused re-arm can be retried.
  */
 export async function resumeGoal(io: IO, key: string): Promise<{ goal: GoalRecord | undefined; rearm: boolean }> {
   const goal = await changeGoal(io, key, goal =>
     goal.state === 'paused' ? { goal: { ...goal, state: 'active', updatedAt: io.now() }, event: 'resumed' } : undefined,
   )
-  const rearm = goal?.state === 'active' && goal.rearmOnResume === true
-  return { goal, rearm }
+  return { goal, rearm: goal?.state === 'active' && goal.needsRearm === true }
 }
 
-/** Clears `rearmOnResume` once the native goal is armed again. */
-export async function markRearmed(io: IO, key: string): Promise<void> {
+/**
+ * Takes the right to re-arm: clears `needsRearm` on an active goal with this
+ * condition, by compare-and-swap, so of two re-arms racing only one runs.
+ * True when this call took it; `releaseRearm` gives it back after a refusal.
+ */
+export async function claimRearm(io: IO, key: string, condition: string): Promise<boolean> {
+  let claimed = false
+  await updateGoals(io, file => {
+    const current = file.goals[key]
+    claimed = current?.needsRearm === true && current.state === 'active' && current.condition === condition
+    if (claimed && current) {
+      const { needsRearm: _, ...armed } = current
+      file.goals[key] = armed
+    }
+    return claimed
+  })
+  return claimed
+}
+
+/** Marks the goal as still needing a re-arm (the engine refused one). */
+export async function releaseRearm(io: IO, key: string): Promise<void> {
   await updateGoals(io, file => {
     const goal = file.goals[key]
-    if (!goal?.rearmOnResume) return false
-    const { rearmOnResume: _, ...armed } = goal
-    file.goals[key] = armed
+    if (!goal || (goal.state !== 'active' && goal.state !== 'paused') || goal.needsRearm) return false
+    file.goals[key] = { ...goal, needsRearm: true }
     return true
   })
 }
