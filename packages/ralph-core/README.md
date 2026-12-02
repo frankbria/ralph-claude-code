@@ -55,7 +55,8 @@ Private, not published.
   transcript says so (`nativeEnding`, whitespace-insensitive condition match).
 - **Status** (`statusReport(goal, usage?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
-  `ralph: goal active · ctx 212K/1M · rotation 3` (undefined without a goal).
+  `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as
+  `ralph: goal active · …` (undefined without a goal).
 - **Event log** `.ralph/events.jsonl`: one JSON object per line, `{ t, event,
   key, … }`, appended for every change (`captured` with `condition` and
   `replaced` when it replaced another; `cleared`; `met`/`cleared` with `via:
