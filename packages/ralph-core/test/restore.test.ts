@@ -108,3 +108,12 @@ test('the carried event says whether the transcript backed the re-arm', async ()
 
   assert.equal((await readEvents(io)).at(-1)?.native, 'none')
 })
+
+test('a goal already set in the new session is never overwritten by the carry', async () => {
+  const { io } = await withGoal('old goal')
+  await onGoalCommand(io, NEW.key, NEW.sessionId, 'new goal')
+
+  assert.equal(await carryGoalAcrossClear(io, OLD, NEW, UNKNOWN), undefined)
+  assert.equal((await goalFor(io, NEW.key))?.condition, 'new goal')
+  assert.equal((await goalFor(io, OLD))?.condition, 'old goal')
+})

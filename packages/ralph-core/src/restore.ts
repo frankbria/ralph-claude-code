@@ -31,12 +31,14 @@ export async function carryGoalAcrossClear(
     event = undefined
     const prev = file.goals[fromKey]
     if (prev?.state !== 'active') return false
-    const ended = native.state === 'met' || native.state === 'cleared'
-    if (ended && (native.condition === undefined || sameCondition(native.condition, prev.condition))) {
-      file.goals[fromKey] = { ...prev, state: native.state as 'met' | 'cleared', updatedAt: io.now() }
-      event = { event: native.state, key: fromKey, condition: prev.condition, via: 'transcript' }
+    const ending = native.state === 'met' || native.state === 'cleared' ? native.state : undefined
+    if (ending && (native.condition === undefined || sameCondition(native.condition, prev.condition))) {
+      file.goals[fromKey] = { ...prev, state: ending, updatedAt: io.now() }
+      event = { event: ending, key: fromKey, condition: prev.condition, via: 'transcript' }
       return true
     }
+    // A /goal typed in the new session before this carry landed wins: the old goal stays put.
+    if (file.goals[to.key]) return false
     carried = { ...prev, sessionId: to.sessionId, updatedAt: io.now() }
     delete file.goals[fromKey]
     file.goals[to.key] = carried

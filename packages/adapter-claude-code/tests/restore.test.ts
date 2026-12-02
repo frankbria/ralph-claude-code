@@ -192,3 +192,12 @@ test('a re-arm timer that finds the session moved on by another /clear runs noth
 
   expect(ran).toEqual([`goal ${C}`])
 })
+
+test('an unreadable goal.json never breaks a /compact session start', async ($, on) => {
+  world(on, { '.ralph/goal.json': '{ not json' })
+
+  const result = await $.classic.SessionStart({ source: 'compact', session_id: 's1', transcript_path: transcriptOf('s1') })
+
+  expect(result).toEqual({})
+  expect(files.get('.ralph/goal.json')?.text).toBe('{ not json')
+})
