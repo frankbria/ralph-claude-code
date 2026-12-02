@@ -23,13 +23,20 @@ export const sessionKey = (agent: string, sessionId: string): string => `${agent
 
 const empty = (): GoalFile => ({ version: 1, goals: {} })
 
-/** Parses goal.json text; anything unreadable reads as no goals, never throws. */
+const isRecord = (g: unknown): g is GoalRecord =>
+  !!g && typeof (g as GoalRecord).condition === 'string' && typeof (g as GoalRecord).state === 'string'
+
+/**
+ * Parses goal.json text. Anything unreadable (bad JSON, another schema
+ * version) reads as no goals, and a malformed entry is dropped; never throws.
+ */
 export function parseGoals(text: string | undefined): GoalFile {
   if (!text) return empty()
   try {
     const parsed = JSON.parse(text) as Partial<GoalFile> | null
     const goals = parsed?.goals
-    return goals && typeof goals === 'object' && !Array.isArray(goals) ? { version: 1, goals } : empty()
+    if (parsed?.version !== 1 || !goals || typeof goals !== 'object' || Array.isArray(goals)) return empty()
+    return { version: 1, goals: Object.fromEntries(Object.entries(goals).filter(([, g]) => isRecord(g))) }
   } catch {
     return empty()
   }

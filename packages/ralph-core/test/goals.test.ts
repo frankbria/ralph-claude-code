@@ -18,9 +18,15 @@ test('a session key carries the agent and the session id', () => {
 })
 
 test('missing, corrupt or wrong-shaped goal.json reads as no goals', () => {
-  for (const text of [undefined, '', '{', 'null', '[]', '{"goals":[]}', '{"goals":"x"}']) {
+  for (const text of [undefined, '', '{', 'null', '[]', '{"version":1,"goals":[]}', '{"version":1,"goals":"x"}', '{"goals":{}}']) {
     assert.deepEqual(parseGoals(text), { version: 1, goals: {} }, String(text))
   }
+})
+
+test('another schema version reads as no goals; a malformed entry is dropped', () => {
+  const goals = { 'claude-code:s1': record, 'claude-code:s2': { condition: 'x' }, 'claude-code:s3': null }
+  assert.deepEqual(parseGoals(JSON.stringify({ version: 2, goals })).goals, {})
+  assert.deepEqual(parseGoals(JSON.stringify({ version: 1, goals })).goals, { 'claude-code:s1': record })
 })
 
 test('goalFor reads a session goal through IO', async () => {
