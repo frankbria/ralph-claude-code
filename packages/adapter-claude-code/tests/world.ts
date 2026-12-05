@@ -11,7 +11,7 @@ export const registered: string[] = []
 /** Slash commands that reached the engine beneath the plugin (`name args`). */
 export const ran: string[] = []
 /** Switches a test flips: `refuse` names a command the engine then refuses. */
-export const engine: { refuse?: string; readOnly?: boolean } = {}
+export const engine: { refuse?: string; readOnly?: boolean; readOnlyPath?: string } = {}
 /** The status line the plugin pinned last (undefined: none). */
 export const statusLines: (string | undefined)[] = []
 /** Context use as `$.session.usage()` answers it; a test moves it. */
@@ -67,6 +67,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   Object.assign(repo, { head: 'c0ffee', diff: '', untracked: {}, modified: {} })
   hashCwds.length = 0
   engine.readOnly = undefined
+  engine.readOnlyPath = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(rel(e.path)) }))
@@ -83,7 +84,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     return { value: f.text.slice(offset, e.length === undefined ? undefined : offset + e.length) }
   })
   on('fs.write', (_, e) => {
-    if (engine.readOnly) throw new Error('EROFS: read-only file system')
+    if (engine.readOnly || engine.readOnlyPath === rel(e.path)) throw new Error('EROFS: read-only file system')
     const current = files.get(rel(e.path))?.version ?? 0
     if (e.ifVersion !== undefined && e.ifVersion !== current) return { value: { isSet: false, version: current } }
     const version = nextVersion++
@@ -132,6 +133,11 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     processes.push(e.argv.join(' '))
     if (git.throws) throw new Error(git.throws)
     const content = { ...repo.untracked, ...repo.modified }
+    // `git -C <root>/<sub> rev-parse HEAD` on a submodule (content `SUB:<commit>`): its commit.
+    if (e.argv.includes('-C')) {
+      const sub = content[(e.argv[e.argv.indexOf('-C') + 1] ?? '').replace(/^\/r\//, '')]
+      return { value: { exitCode: sub?.startsWith('SUB:') ? 0 : 1, stdout: sub?.startsWith('SUB:') ? `${sub.slice(4)}\n` : '', stderr: '' } as never }
+    }
     const stdout = e.argv.includes('--show-toplevel')
       ? '/r\n'
       : e.argv.includes('rev-parse')
@@ -144,8 +150,8 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
             ? (e.init?.stdin ?? '').split('\n').filter(Boolean).map(p => `h(${content[p]})\n`).join('')
             : git.stdout
     const unborn = e.argv.includes('HEAD') && e.argv.includes('rev-parse') && repo.head === ''
-    // A path whose content is BROKEN (a dangling symlink, a submodule's folder) fails hash-object.
-    const broken = e.argv.includes('hash-object') && (e.init?.stdin ?? '').split('\n').some(p => content[p] === 'BROKEN')
+    // A path whose content is BROKEN (a dangling symlink) or SUB:<commit> (a submodule's folder) fails hash-object.
+    const broken = e.argv.includes('hash-object') && (e.init?.stdin ?? '').split('\n').some(p => content[p] === 'BROKEN' || content[p]?.startsWith('SUB:'))
     if (e.argv.includes('hash-object')) hashCwds.push(e.init?.cwd)
     return { value: { exitCode: unborn || broken ? 1 : git.exitCode, stdout: unborn ? '' : stdout, stderr: git.stderr } as never }
   })

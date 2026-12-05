@@ -156,6 +156,12 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
 // handoff and rotates. Resolves to whether it rotated.
 // Why a due rotation can't run now (unclean boundary, a loop guard), or undefined.
+function forgetGuards(key: string): void {
+  turnsSince.delete(key)
+  warnedMax.delete(key)
+  failedRotation.delete(key)
+}
+
 async function rotationBlocked($: EngineInterface, key: string, goal: GoalRecord, turn: { isAborted: boolean; reason: string }): Promise<string | undefined> {
   if (!('config' in rotation)) return 'off'
   const skip = boundarySkip(turn, await $.agent.list()) ?? guardSkip(rotation.config, goal, turnsSince.get(key))
@@ -194,9 +200,17 @@ async function contentHashes(run: (argv: string[], init?: { stdin?: string; cwd?
   const hash = (list: string[]) => run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], { stdin: `${list.join('\n')}\n`, cwd: top.stdout.trim() })
   const all = await hash(paths)
   if (all.exitCode === 0) return all.stdout
-  // A broken symlink or a submodule's folder fails the batch: hash file by file, leaving those out (their status lines still count).
+  // A broken symlink or a submodule's folder fails the batch: hash file by file; a dangling symlink is left out (its status line still counts).
   if (paths.length > MAX_ONE_BY_ONE) return undefined
-  const one = await Promise.all(paths.map(async p => { const r = await hash([p]); return `${p}\0${r.exitCode === 0 ? r.stdout : '-\n'}` }))
+  const one = await Promise.all(
+    paths.map(async p => {
+      const r = await hash([p])
+      if (r.exitCode === 0) return `${p}\0${r.stdout}`
+      // A submodule's folder: its checked-out commit is its content.
+      const sub = await run([...GIT, '-C', `${top.stdout.trim()}/${p}`, 'rev-parse', '--verify', '--quiet', 'HEAD'])
+      return `${p}\0${sub.exitCode === 0 ? sub.stdout : '-\n'}`
+    }),
+  )
   return one.join('')
 }
 
@@ -209,8 +223,8 @@ async function progressOf($: EngineInterface, git: GitStatus): Promise<string | 
   try {
     const run = (argv: string[], init: { stdin?: string; cwd?: string } = {}) => $.process.run(argv, { timeoutMs: 10_000, ...init })
     const head = await run([...GIT, 'rev-parse', '--verify', '--quiet', 'HEAD'])
-    const staged = await run([...GIT, 'diff', '--cached', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--', '.', ':(exclude).ralph'])
-    const changed = await run([...GIT, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', ':(exclude).ralph'])
+    const staged = await run([...GIT, 'diff', '--cached', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--', ':/', ':(exclude).ralph'])
+    const changed = await run([...GIT, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ':/', ':(exclude).ralph'])
     if (staged.exitCode !== 0 || changed.exitCode !== 0) return undefined
     const paths = worktreePaths(changed.stdout)
     const hashes = paths.length > 0 ? await contentHashes(run, paths) : ''
@@ -346,13 +360,13 @@ export const register: Register = (on, options) => {
       const sessionId = await $.session.id()
       key = sessionKey(AGENT, sessionId)
       const before = await goalFor(io, key)
-      const after = await onGoalCommand(io, key, sessionId, e.args)
       // A new goal (or a clear) starts the loop guards over; bare /goal, or the same goal again, changes nothing.
-      if (after?.condition !== before?.condition || after?.state !== before?.state) {
-        turnsSince.delete(key)
-        warnedMax.delete(key)
-        failedRotation.delete(key)
+      // Read back from the record, so a goal saved before a later step failed still resets them.
+      const reset = async () => {
+        const after = await goalFor(io, key as string)
+        if (after?.condition !== before?.condition || after?.state !== before?.state) forgetGuards(key as string)
       }
+      await onGoalCommand(io, key, sessionId, e.args).finally(() => reset().catch(() => undefined))
       await refreshStatus($, key)
     } catch (err) {
       $.ui.toast(`ralph: could not record the goal: ${String(err)}`)
@@ -374,6 +388,8 @@ export const register: Register = (on, options) => {
       })().catch(() => undefined)
       await pendingClear
     }
+    // The session is over: its in-memory guard state goes with it.
+    forgetGuards(sessionKey(AGENT, e.sessionId))
     return next(e)
   })
 

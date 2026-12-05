@@ -1,6 +1,6 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { compactions, context, events, git, goals, hashCwds, processes, ralph, repo, slash, statusLines, toasts, endTurn, nativeStop, stopEvent, turnEnd, world } from './world.ts'
+import { compactions, context, engine, events, git, goals, hashCwds, processes, ralph, repo, slash, statusLines, toasts, endTurn, nativeStop, stopEvent, turnEnd, world } from './world.ts'
 
 const C = 'all tests in test/auth pass'
 const S1 = 'claude-code:s1'
@@ -236,4 +236,28 @@ test('files are hashed from the repository root; a dangling symlink or a submodu
   context.tokens = 650_000
   await endTurn($)
   expect(goals()[S1]).toEqual(expect.objectContaining({ state: 'paused', pausedFor: 'no progress' }))
+})
+
+test('a submodule moved to a new commit (gitlink not staged) is progress', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  for (const commit of ['aaa', 'bbb', 'ccc']) {
+    repo.modified = { vendor: `SUB:${commit}` }
+    await rotateThen($, 3)
+  }
+  expect(compactions).toHaveLength(3)
+  expect(goals()[S1]?.state).toBe('active')
+})
+
+test('a new goal resets the guards even when its event cannot be logged', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 0) // rotation 1: goal A's min-turns wait begins
+  engine.readOnlyPath = '.ralph/events.jsonl'
+  await $.command.run(slash('goal', 'the docs build')) // saved; its `captured` event fails
+  engine.readOnlyPath = undefined
+  repo.head = 'c2'
+  await rotateThen($, 0) // goal B's first rotation: no wait inherited
+
+  expect(compactions).toHaveLength(2)
 })
