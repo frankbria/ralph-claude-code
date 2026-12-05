@@ -26,8 +26,8 @@ export const git: { exitCode: number; stdout: string; stderr: string; throws?: s
 export const nativeStop: { block?: string } = {}
 /** Prompts the plugin submitted. */
 export const submitted: string[] = []
-/** What `git rev-parse HEAD` and `git diff HEAD` answer; a test moves them to show progress. */
-export const repo: { head: string; diff: string; untracked: Record<string, string> } = { head: 'c0ffee', diff: '', untracked: {} }
+/** The repository the progress fingerprint reads: HEAD, `git diff --cached` (`diff`), untracked and modified files by content. */
+export const repo: { head: string; diff: string; untracked: Record<string, string>; modified: Record<string, string> } = { head: 'c0ffee', diff: '', untracked: {}, modified: {} }
 /** Processes the plugin ran (argv joined). */
 export const processes: string[] = []
 /** Each compaction as the engine ran it: the trigger and the conversation it became. */
@@ -62,7 +62,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   Object.assign(version, { version: '2.1.333 (Claude Code)', base: '2.1.333' })
   Object.assign(fork, { text: '## 2. Done so far\nwork done', reason: undefined, prompts: [] })
   Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
-  Object.assign(repo, { head: 'c0ffee', diff: '', untracked: {} })
+  Object.assign(repo, { head: 'c0ffee', diff: '', untracked: {}, modified: {} })
   engine.readOnly = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
@@ -128,17 +128,18 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   on('process.run', (_, e) => {
     processes.push(e.argv.join(' '))
     if (git.throws) throw new Error(git.throws)
-    const paths = e.argv.slice(e.argv.indexOf('--') + 1)
+    const content = { ...repo.untracked, ...repo.modified }
     const stdout = e.argv.includes('rev-parse')
       ? `${repo.head}\n`
       : e.argv.includes('diff')
         ? repo.diff
-        : e.argv.includes('ls-files')
-          ? Object.keys(repo.untracked).map(p => `${p}\0`).join('')
+        : e.argv.includes('status') && e.argv.includes('-z')
+          ? [...Object.keys(repo.untracked).map(p => `?? ${p}\0`), ...Object.keys(repo.modified).map(p => ` M ${p}\0`)].join('')
           : e.argv.includes('hash-object')
-            ? paths.map(p => `h(${repo.untracked[p]})\n`).join('')
+            ? (e.init?.stdin ?? '').split('\n').filter(Boolean).map(p => `h(${content[p]})\n`).join('')
             : git.stdout
-    return { value: { exitCode: git.exitCode, stdout, stderr: git.stderr } as never }
+    const unborn = e.argv.includes('rev-parse') && repo.head === ''
+    return { value: { exitCode: unborn ? 1 : git.exitCode, stdout: unborn ? '' : stdout, stderr: git.stderr } as never }
   })
   return mock.clock(on)
 }

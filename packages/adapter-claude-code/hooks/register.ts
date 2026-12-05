@@ -166,24 +166,40 @@ async function rotationBlocked($: EngineInterface, key: string, goal: GoalRecord
   return skip
 }
 
-// shortcut: the first 1000 untracked files are hashed; past that an edit to a later one is missed, raise it if a goal needs more.
-const MAX_UNTRACKED = 1000
+// Paths whose working-tree content `git status --porcelain=v1 -z` says differs
+// from the index, or is untracked; a deleted file has none. A name with a
+// newline can't go through --stdin-paths: its status line still counts.
+function worktreePaths(z: string): string[] {
+  const entries = z.split('\0')
+  const paths: string[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] ?? ''
+    if (entry.length < 4) continue
+    const [x, y, path] = [entry[0], entry[1], entry.slice(3)]
+    if (x === 'R' || x === 'C') i++ // the next entry is the original name
+    if ((x === '?' || (y !== ' ' && y !== 'D')) && !path.includes('\n')) paths.push(path)
+  }
+  return paths
+}
 
-// The repository's progress (#418): HEAD and a hash of status, diff and the
-// untracked files' contents; undefined when git can't tell. No external diff,
-// textconv or clean filter runs: Ralph's git calls execute nothing the repo configures.
+// The repository's progress (#418): HEAD, the staged blobs, and every changed
+// or untracked file's content as git would store it; undefined when git can't
+// tell. No working-tree diff: Ralph's git calls run no external diff, textconv
+// or clean filter the repository configures (hash-object --no-filters).
 async function progressOf($: EngineInterface, git: GitStatus): Promise<string | undefined> {
   if ('error' in git) return undefined
   try {
-    const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
-    const head = await run([...GIT, 'rev-parse', 'HEAD'])
-    const diff = await run([...GIT, 'diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', '.', ':(exclude).ralph'])
-    const others = await run([...GIT, 'ls-files', '--others', '--exclude-standard', '-z', '--', '.', ':(exclude).ralph'])
-    if (head.exitCode !== 0 || diff.exitCode !== 0 || others.exitCode !== 0) return undefined
-    const paths = others.stdout.split('\0').filter(Boolean).slice(0, MAX_UNTRACKED)
-    const hashes = paths.length > 0 ? await run([...GIT, 'hash-object', '--no-filters', '--', ...paths]) : undefined
+    const run = (argv: string[], stdin?: string) => $.process.run(argv, { timeoutMs: 10_000, ...(stdin === undefined ? {} : { stdin }) })
+    const head = await run([...GIT, 'rev-parse', '--verify', '--quiet', 'HEAD'])
+    const staged = await run([...GIT, 'diff', '--cached', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--', '.', ':(exclude).ralph'])
+    const changed = await run([...GIT, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', ':(exclude).ralph'])
+    if (staged.exitCode !== 0 || changed.exitCode !== 0) return undefined
+    const paths = worktreePaths(changed.stdout)
+    const hashes = paths.length > 0 ? await run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], `${paths.join('\n')}\n`) : undefined
     if (hashes && hashes.exitCode !== 0) return undefined
-    return progressFingerprint({ head: head.stdout, status: git.output, diff: `${diff.stdout}\0${paths.join('\0')}\0${hashes?.stdout ?? ''}` })
+    // No first commit yet (unborn HEAD) still has a state to compare.
+    const at = head.exitCode === 0 ? head.stdout : '(no commit)'
+    return progressFingerprint({ head: at, status: git.output, diff: `${staged.stdout}\0${paths.join('\0')}\0${hashes?.stdout ?? ''}` })
   } catch {
     return undefined
   }

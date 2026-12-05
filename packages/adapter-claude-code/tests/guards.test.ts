@@ -183,3 +183,40 @@ test('at the goal check a blocked rotation is logged as rotation-skipped too', {
   expect((await $.classic.Stop(stopEvent)).block).toBe(`[${C}]: not met yet`)
   expect(skips()).toContain('max-rotations (1)')
 })
+
+test('an edit to a tracked file is progress, read with no filter: no working-tree diff runs', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  repo.modified = { 'src/auth.ts': 'v1' }
+  await rotateThen($, 3)
+  repo.modified = { 'src/auth.ts': 'v2' }
+  await rotateThen($, 3)
+  repo.modified = { 'src/auth.ts': 'v3' }
+  await rotateThen($, 3)
+
+  expect(compactions).toHaveLength(3)
+  expect(processes.filter(p => / diff /.test(p) && !p.includes('--cached'))).toEqual([])
+})
+
+test('a new staged version of a file is progress', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  for (const blob of ['a1', 'b2', 'c3']) {
+    repo.diff = `:100644 100644 0000 ${blob} M\0src/auth.ts\0`
+    await rotateThen($, 3)
+  }
+  expect(compactions).toHaveLength(3)
+})
+
+test('a repository with no commit yet still pauses when nothing changes', async ($, on) => {
+  world(on, {}, $)
+  repo.head = ''
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 3)
+  await rotateThen($, 3)
+  context.tokens = 650_000
+  await endTurn($)
+
+  expect(compactions).toHaveLength(2)
+  expect(goals()[S1]).toEqual(expect.objectContaining({ state: 'paused', pausedFor: 'no progress' }))
+})
