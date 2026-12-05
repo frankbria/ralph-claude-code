@@ -10,12 +10,16 @@ test('a long goal runs past three rotations: each compacts with the packet, the 
   await $.command.run(slash('goal', C))
   fork.text = `## 2. Done so far\nsome\n## 3. Evidence to re-surface\nnpm test\n## 6. Dead ends\n${DEAD_END}`
 
+  // One /goal run, as the engine raises it: a goal check (Stop) per response, turn.complete only when Ralph ends the turn.
+  nativeStop.block = `[${C}]: not met yet`
   for (let i = 1; i <= 4; i++) {
     context.tokens = 650_000 // grew past 600K again
+    expect((await $.classic.Stop(stopEvent)).block).toBe(undefined) // Ralph ends the turn at the check
     await $.turn.complete(turnEnd)
     expect(context.tokens).toBe(undefined) // compacted; unknown until the next request
+    expect(submitted).toHaveLength(i) // and the run goes on with the verdict
     context.tokens = 43_000 // the first reading after a compaction (M0 U7: ~43K)
-    await $.turn.complete(turnEnd) // under the threshold: nothing happens
+    expect((await $.classic.Stop(stopEvent)).block).toBe(`[${C}]: not met yet`) // under the threshold: the goal keeps blocking
     expect(compactions).toHaveLength(i)
     expect(goals()['claude-code:s1']).toEqual(expect.objectContaining({ state: 'active', rotations: i }))
   }
@@ -23,7 +27,8 @@ test('a long goal runs past three rotations: each compacts with the packet, the 
   // The native goal was never re-armed: compaction keeps it (ADR 0003 H1).
   expect(ran).toEqual([`goal ${C}`, 'compact', 'compact', 'compact', 'compact'])
   expect(events().filter(e => e.event === 'rotated').map(e => (e as { rotation?: number }).rotation)).toEqual([1, 2, 3, 4])
-  expect(statusLines.at(-1)).toBe('goal active · ctx 43K/1M · rotation 4')
+  // Last drawn right after the 4th compaction (redrawn at turn.complete, not at a goal check).
+  expect(statusLines.at(-1)).toBe('goal active · ctx ?/1M · rotation 4')
 })
 
 test('the compaction answers with the packet: re-surface evidence first, never retry a dead end, then the handoff', async ($, on) => {
@@ -111,7 +116,7 @@ test('/ralph status counts the rotations', async ($, on) => {
 // so turn.complete comes only at the end (live, 2.1.336). Ralph ends the turn
 // at a blocked Stop when a rotation is due, rotates, and hands the goal's
 // verdict back as the next prompt.
-const UNMET = 'count.txt holds 1, not 3'
+const UNMET = `[${C}]: count.txt holds 1, not 3`
 
 test('in a goal run, a due rotation ends the turn at the goal check, compacts, and resumes with the check\'s verdict', async ($, on) => {
   world(on, {}, $)
@@ -139,6 +144,16 @@ test('under the threshold, or with the goal paused, the goal check blocks as it 
   context.tokens = 650_000
   await $.command.run(ralph('pause'))
   expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+  expect(submitted).toEqual([])
+})
+
+test('a block from another Stop hook (not the goal\'s verdict) is never dropped', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = 'a safety hook: run the linter before stopping'
+  context.tokens = 650_000
+
+  expect((await $.classic.Stop(stopEvent)).block).toBe('a safety hook: run the linter before stopping')
   expect(submitted).toEqual([])
 })
 

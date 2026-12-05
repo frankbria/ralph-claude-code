@@ -318,6 +318,8 @@ export const register: Register = (on, options) => {
       const goal = await goalFor(engineIO($), key)
       const now = await usage($)
       if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
+      // Only the native goal's own verdict, `[<condition>]: …` (2.1.336); another hook's block stands.
+      if (!result.block.startsWith(`[${goal.condition}]`)) return result
       if (boundarySkip({ isAborted: false, reason: 'answer' }, await $.agent.list())) return result
       // A build the rotation would refuse at turn.complete: keep the goal's block.
       if (!versionAtLeast((await $.session.version()).base, MIN_CLAUDE_CODE)) return result
