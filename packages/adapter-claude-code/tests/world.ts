@@ -18,6 +18,12 @@ export const statusLines: (string | undefined)[] = []
 export const context: { tokens?: number; window: number } = { tokens: 212_000, window: 1_000_000 }
 /** Toasts the plugin raised. */
 export const toasts: string[] = []
+/** The session's subagents as `$.agent.list()` answers them (only `status` is read). */
+export const agents: { id: string; status: string }[] = []
+/** What `git status` answers; a test sets `throws` to make the engine refuse the process. */
+export const git: { exitCode: number; stdout: string; stderr: string; throws?: string } = { exitCode: 0, stdout: '', stderr: '' }
+/** Processes the plugin ran (argv joined). */
+export const processes: string[] = []
 
 // The engine hands fs hooks absolute paths; tests name files from the repo root.
 const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : path)
@@ -32,6 +38,9 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   context.tokens = 212_000
   context.window = 1_000_000
   engine.refuse = undefined
+  agents.length = 0
+  processes.length = 0
+  Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
   engine.readOnly = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
@@ -75,6 +84,12 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   on('ui.status', (_, e) => (statusLines.push(e.text), { value: undefined }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { ...context }, rateLimits: [] } }))
   on('turn.complete', () => ({ text: '' }))
+  on('agent.list', () => ({ value: agents.map(a => ({ ...a, description: '', type: 'general-purpose', kind: 'local_agent' })) }))
+  on('process.run', (_, e) => {
+    processes.push(e.argv.join(' '))
+    if (git.throws) throw new Error(git.throws)
+    return { value: { exitCode: git.exitCode, stdout: git.stdout, stderr: git.stderr } }
+  })
   return mock.clock(on)
 }
 

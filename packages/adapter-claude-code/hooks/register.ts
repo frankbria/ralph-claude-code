@@ -1,18 +1,21 @@
 // Ralph's Claude Code adapter: wires engine events to ralph-core, which is
 // vendored into ../vendor (a hooks module may import only files inside its
 // plugin folder; `npm run vendor` refreshes the copy).
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, TurnCompleteInput } from 'claude-code'
 
 import {
   appendEvent,
+  boundarySkip,
   carryGoalAcrossClear,
   goalFor,
   onGoalCommand,
   claimRearm,
   pauseGoal,
+  renderHandoff,
   releaseRearm,
   resumeGoal,
   rotationConfig,
+  rotationDue,
   rotationSummary,
   sessionKey,
   settleGoal,
@@ -20,8 +23,10 @@ import {
   statusReport,
   TRANSCRIPT_CHUNK,
   type ContextUsage,
+  type GitStatus,
   type GoalRecord,
   type NativeGoal,
+  writeHandoff,
 } from '../vendor/ralph-core/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
 
@@ -87,6 +92,35 @@ async function settledGoal($: EngineInterface, key: string, maxBytes?: number) {
 // a session with no goal on record has none.
 async function refreshStatus($: EngineInterface, key: string, goal?: GoalRecord) {
   $.ui.status(statusLine(goal ?? (await goalFor(engineIO($), key)), await usage($)))
+}
+
+// Read-only git, with the repository's own fsmonitor hook off: Ralph runs git unasked, at a turn's end.
+const GIT = ['git', '-c', 'core.fsmonitor=false']
+
+// `git status` at the boundary, for the handoff: read-only, the one process Ralph runs (vision §8).
+async function gitStatus($: EngineInterface): Promise<GitStatus> {
+  try {
+    const r = await $.process.run([...GIT, 'status', '--porcelain=v1', '--branch'], { timeoutMs: 10_000 })
+    return r.exitCode === 0 ? { output: r.stdout } : { error: r.stderr.trim().split('\n')[0] || `exit code ${r.exitCode}` }
+  } catch (err) {
+    return { error: String(err) }
+  }
+}
+
+// The Context Monitor, at the end of a main-thread turn: once context reaches
+// the threshold, and only at a clean boundary (vision §4.1), it writes the
+// handoff. The rotation itself follows the handoff (M2, #417).
+async function monitor($: EngineInterface, key: string, goal: GoalRecord | undefined, now: ContextUsage | undefined, turn: TurnCompleteInput) {
+  if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return
+  const io = engineIO($)
+  try {
+    const skip = boundarySkip(turn, await $.agent.list())
+    if (skip) return await appendEvent(io, { event: 'rotation-skipped', key, reason: skip, tokens: now?.tokens })
+    await writeHandoff(io, renderHandoff(goal, key, io.now(), await gitStatus($)))
+    await appendEvent(io, { event: 'handoff', key, tokens: now?.tokens })
+  } catch (err) {
+    await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
+  }
 }
 
 async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
@@ -207,7 +241,9 @@ export const register: Register = (on, options) => {
       // no goal record (a goal paused across /clear) is never scanned deep.
       await (async () => {
         const key = sessionKey(AGENT, await $.session.id())
-        await refreshStatus($, key, await settledGoal($, key, TRANSCRIPT_CHUNK))
+        const goal = await settledGoal($, key, TRANSCRIPT_CHUNK)
+        await refreshStatus($, key, goal)
+        await monitor($, key, goal, await usage($), e)
       })().catch(() => undefined)
     }
     return result
