@@ -81,7 +81,7 @@ function closeFences(text: string): string {
 }
 
 /** Sections 2–7 of the fork's text by number; a heading the fork left out is absent. */
-export function parseHandoff(text: string, fences = true): Map<number, string> {
+export function parseHandoff(text: string, notFences: ReadonlySet<number> = new Set()): Map<number, string> {
   const sections = new Map<number, string>()
   let current: number | undefined
   let lines: string[] = []
@@ -90,8 +90,11 @@ export function parseHandoff(text: string, fences = true): Map<number, string> {
   }
   // Inside a fenced block a `# 5. …` line is a shell comment, not a heading.
   let fence: string | undefined
-  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    const step = fences ? fenceStep(fence, line) : { fence: undefined, isFence: false }
+  let opener = -1
+  const all = text.replace(/\r\n?/g, '\n').split('\n')
+  for (const [i, line] of all.entries()) {
+    const step = notFences.has(i) ? { fence, isFence: false } : fenceStep(fence, line)
+    if (fence === undefined && step.fence !== undefined) opener = i
     fence = step.fence
     // `## 3. Evidence …`, `### 3) …`; the number decides, the words may vary.
     const heading = fence === undefined && !step.isFence ? /^ {0,3}#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
@@ -102,8 +105,8 @@ export function parseHandoff(text: string, fences = true): Map<number, string> {
     } else lines.push(line)
   }
   close()
-  // A fence never closed would hide every later heading: read the text again without fences.
-  return fence === undefined ? sections : parseHandoff(text, false)
+  // A fence never closed would hide every later heading: read again with that opener as plain text (closed fences still count).
+  return fence === undefined ? sections : parseHandoff(text, new Set([...notFences, opener]))
 }
 
 /** Model text made safe to keep: control characters but tab and newline as `?`. */

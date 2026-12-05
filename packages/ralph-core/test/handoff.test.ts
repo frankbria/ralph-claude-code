@@ -128,3 +128,9 @@ test('a fence never closed does not swallow the headings after it', () => {
   const sections = parseHandoff('## 3. Evidence\n```sh\nnpm test\n## 4. In flight\nfixing auth')
   assert.equal(sections.get(4), 'fixing auth')
 })
+
+test('an unclosed fence later on does not undo a closed fence before it', () => {
+  const sections = parseHandoff('## 3. Evidence\n```sh\n# 5. Run migrations\n```\n## 5. Next steps\nship it\n## 7. Pointers\n```\nsrc/')
+  assert.equal(sections.get(5), 'ship it')
+  assert.equal(sections.get(7), '```\nsrc/')
+})
