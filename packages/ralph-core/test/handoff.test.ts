@@ -115,3 +115,7 @@ test('a fence the fork leaves open is closed in its section, so later sections s
   const note = renderHandoff(goal, 'k', 't', { output: '' }, { text: '## 7. Pointers\n````sh\nnpm test' })
   assert.match(note, /## 7\. Pointers\n\n````sh\nnpm test\n````\n/)
 })
+
+test('a backtick line whose info string holds a backtick is text, not a fence', () => {
+  assert.equal(parseHandoff('## 3. Evidence\n```x`y\n## 5. Next steps\nship it').get(5), 'ship it')
+})

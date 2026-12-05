@@ -67,7 +67,8 @@ function fenceStep(fence: string | undefined, line: string): { fence: string | u
   const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
   if (!marker) return { fence, isFence: false }
   const [, run = '', rest = ''] = marker
-  if (fence === undefined) return { fence: run, isFence: true }
+  // An opener's info string can't hold a backtick (CommonMark); such a line is text.
+  if (fence === undefined) return run[0] === '`' && rest.includes('`') ? { fence, isFence: false } : { fence: run, isFence: true }
   if (run[0] === fence[0] && run.length >= fence.length && !rest.trim()) return { fence: undefined, isFence: true }
   return { fence, isFence: false }
 }
