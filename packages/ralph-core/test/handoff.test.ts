@@ -123,3 +123,8 @@ test('a backtick line whose info string holds a backtick is text, not a fence', 
 test('a heading indented by up to three spaces is still a heading', () => {
   assert.equal(parseHandoff('## 4. In flight\nx\n   ## 5. Next steps\nship it').get(5), 'ship it')
 })
+
+test('a fence never closed does not swallow the headings after it', () => {
+  const sections = parseHandoff('## 3. Evidence\n```sh\nnpm test\n## 4. In flight\nfixing auth')
+  assert.equal(sections.get(4), 'fixing auth')
+})
