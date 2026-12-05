@@ -76,6 +76,23 @@ then compacted between turns (observed once; do not design on it). **Awaiting `$
 (`turn.step`) deadlocks the turn**
 ([U7 §1](../../spike/m0/RESULTS.md#1-between-turns-it-succeeds-while-a-turn-runs-it-is-refused)).
 
+### A /goal run is one turn (found while building M2, #417)
+
+The native `/goal` is a Stop hook that blocks the turn's end until its
+condition is met (U1 note: "a session-scoped Stop hook"), so a whole goal run
+is **one turn**: `classic.Stop` fires at every goal check, `turn.complete`
+only once, at the end (live on 2.1.336, 3 Stops and 1 `turn.complete` for a
+three-step goal). Rotating only at `turn.complete` would never rotate a goal
+run. So the Rotator also acts at the goal's check: when `classic.Stop`'s
+result beneath Ralph is a `block` (the goal is not met; its text is the
+evaluator's verdict) and a rotation is due, Ralph drops the block, so the
+turn ends; `turn.complete` rotates as above; then Ralph submits the verdict
+as the next prompt (`$.prompt.submit`, which from `turn.complete` queues a
+turn of its own, U2), and the native goal, which compaction kept, checks
+again at that turn's end. The resume is sent whether or not the rotation
+succeeded, so the run never stops at Ralph's hand. This is a code path, not a
+change of strategy: still H1.
+
 ### H3 as the fallback
 
 H3 is fully proven ([U2](../../spike/m0/RESULTS.md#u2-can-a-mod-trigger-clear-while-idle-400),

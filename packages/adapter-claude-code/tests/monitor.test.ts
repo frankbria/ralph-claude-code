@@ -1,4 +1,5 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, test, type Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
 
 import { agents, context, events, files, fork, git, processes, ralph, slash, turnEnd, world } from './world.ts'
 
@@ -6,14 +7,14 @@ const C = 'all tests in test/auth pass'
 const handoff = () => files.get('.ralph/handoff.md')?.text
 
 // The default threshold is 60% of the 1M window: 600K.
-async function overThreshold($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1]) {
-  world(on)
+async function overThreshold($: Engine, on: On) {
+  world(on, {}, $)
   await $.command.run(slash('goal', C))
   context.tokens = 640_000
 }
 
 test('below the threshold nothing happens: no handoff, no git', async ($, on) => {
-  world(on)
+  world(on, {}, $)
   await $.command.run(slash('goal', C))
   context.tokens = 599_999
 
@@ -32,7 +33,7 @@ test('at a clean boundary over the threshold the handoff is written and records 
   expect(processes).toEqual(['git -c core.fsmonitor=false status --porcelain=v1 --branch'])
   expect(handoff()).toContain(`## 1. Goal\n\n    ${C}`)
   expect(handoff()).toContain('## Repository state\n\n`git status --porcelain=v1 --branch`:\n\n    ## main...origin/main [ahead 1]\n     M src/auth.ts\n    ?? notes.md\n')
-  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'handoff', key: 'claude-code:s1', tokens: 640_000 }))
+  expect(events().find(e => e.event === 'handoff')).toEqual(expect.objectContaining({ event: 'handoff', key: 'claude-code:s1', tokens: 640_000 }))
 })
 
 test('an interrupted turn is not a boundary', async ($, on) => {
@@ -129,7 +130,7 @@ test('the handoff writer forks the session model with the template; the note has
   expect(text.split('\n').filter(l => /^## \d\. /.test(l))).toEqual(['## 1. Goal', '## 2. Done so far', '## 3. Evidence to re-surface', '## 4. In flight', '## 5. Next steps', '## 6. Dead ends', '## 7. Pointers'])
   expect(text).toContain('## 6. Dead ends\n\n- mocking the clock (real time)\n')
   expect(text.startsWith('<!-- ralph-handoff 1 -->\n# Ralph handoff')).toBe(true)
-  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'handoff', n: 1 }))
+  expect(events().find(e => e.event === 'handoff')).toEqual(expect.objectContaining({ event: 'handoff', n: 1 }))
 })
 
 test('a fork that cannot answer still writes all seven sections and logs why', async ($, on) => {
@@ -139,13 +140,14 @@ test('a fork that cannot answer still writes all seven sections and logs why', a
   await $.turn.complete(turnEnd)
 
   expect(handoff()).toContain('## 4. In flight\n\n(not written: the handoff writer failed: api-error)')
-  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'handoff', writer: 'api-error' }))
+  expect(events().find(e => e.event === 'handoff')).toEqual(expect.objectContaining({ event: 'handoff', writer: 'api-error' }))
 })
 
 test('the earlier handoff is archived under .ralph/handoffs/', async ($, on) => {
   await overThreshold($, on)
 
   await $.turn.complete(turnEnd)
+  context.tokens = 640_000 // grown past the threshold again
   await $.turn.complete(turnEnd)
 
   expect(files.get('.ralph/handoffs/01.md')?.text).toContain('<!-- ralph-handoff 1 -->')

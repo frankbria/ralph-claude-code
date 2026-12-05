@@ -82,6 +82,15 @@ Private, not published.
   `HANDOFF_FILE` (`.ralph/handoff.md`, first line `<!-- ralph-handoff n -->`)
   by compare-and-swap after moving the previous one to
   `HANDOFF_DIR/<n mod 20>.md` (`HANDOFF_ARCHIVE_MAX` = 20; the slot is written by compare-and-swap and never replaced by an older handoff), and resolves to `n`.
+- **Rotator** (ADR 0003, H1): `rotationPacket(handoff, rotation)` is what
+  the compacted conversation becomes (what to do first: re-show the evidence
+  for the goal's evaluator, continue from in-flight and next steps, never
+  retry a dead end; then the handoff); `recordRotation(io, key, condition,
+  extra)` adds one to the goal's `rotations` by compare-and-swap (only while
+  the record still has that condition) and logs `rotated`;
+  `versionAtLeast(base, MIN_CLAUDE_CODE)` gates rotation on Claude Code
+  2.1.332 or newer; `resumePrompt(verdict)` is the prompt that resumes a
+  `/goal` run after a rotation at the goal's check.
 - **Status** (`statusReport(goal, usage?, rotation?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as

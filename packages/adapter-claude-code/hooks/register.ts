@@ -11,6 +11,11 @@ import {
   onGoalCommand,
   claimRearm,
   pauseGoal,
+  MIN_CLAUDE_CODE,
+  recordRotation,
+  resumePrompt,
+  rotationPacket,
+  versionAtLeast,
   renderHandoff,
   releaseRearm,
   resumeGoal,
@@ -27,6 +32,7 @@ import {
   type GoalRecord,
   type NativeGoal,
   handoffPrompt,
+  parseHandoff,
   saveHandoff,
   type HandoffNote,
 } from '../vendor/ralph-core/src/index.ts'
@@ -41,6 +47,19 @@ const USAGE = 'usage: /ralph status | pause | resume'
 // /clear (U4). One slot: a reload in between, or a second clear before the
 // start, loses that re-arm (never re-arms the wrong goal).
 let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | undefined
+
+// The packet Ralph's own compaction answers with, set only while Ralph runs
+// /compact (ADR 0003: recognised by this flag, never by the trigger).
+let packet: string | undefined
+
+// The native goal's unmet verdict, set when Ralph ended a /goal run's turn at
+// its check to rotate there; turn.complete hands it back as the next prompt.
+let resumeWith: string | undefined
+
+// Sessions whose last rotation attempt failed: Ralph stops ending /goal turns
+// to rotate there until a rotation succeeds, so a rotation that keeps failing
+// can't end and resume the run (and pay for a fork) at every goal check.
+const failedRotation = new Set<string>()
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
@@ -115,7 +134,9 @@ async function gitStatus($: EngineInterface): Promise<GitStatus> {
 async function handoffNote($: EngineInterface, condition: string): Promise<HandoffNote> {
   try {
     const reply = await $.model.fork({ prompt: handoffPrompt(condition) })
-    return reply.isAnswered ? { text: reply.text } : { error: reply.reason }
+    if (!reply.isAnswered) return { error: reply.reason }
+    // A reply with none of the numbered sections carries nothing forward: no better than no reply.
+    return [...parseHandoff(reply.text).values()].some(Boolean) ? { text: reply.text } : { error: 'the reply had none of the numbered sections' }
   } catch (err) {
     return { error: String(err) }
   }
@@ -123,21 +144,61 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
 
 // The Context Monitor, at the end of a main-thread turn: once context reaches
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
-// handoff. The rotation itself follows the handoff (M2, #417).
-async function monitor($: EngineInterface, key: string, goal: GoalRecord | undefined, now: ContextUsage | undefined, turn: TurnCompleteInput) {
-  if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return
+// handoff and rotates. Resolves to whether it rotated.
+async function monitor($: EngineInterface, key: string, goal: GoalRecord | undefined, now: ContextUsage | undefined, turn: TurnCompleteInput): Promise<boolean> {
+  if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return false
   const io = engineIO($)
+  const skipped = async (reason: string) => (await appendEvent(io, { event: 'rotation-skipped', key, reason, tokens: now?.tokens }), false)
   try {
     const skip = boundarySkip(turn, await $.agent.list())
-    if (skip) return await appendEvent(io, { event: 'rotation-skipped', key, reason: skip, tokens: now?.tokens })
+    if (skip) return await skipped(skip)
+    // ADR 0003: refuse to rotate on a build the rotation was not verified on.
+    const { version, base } = await $.session.version()
+    if (!versionAtLeast(base, MIN_CLAUDE_CODE)) return await skipped(`claude-code ${version} is older than ${MIN_CLAUDE_CODE}`)
     // git status first: the repository as the turn left it.
     const git = await gitStatus($)
     const note = await handoffNote($, goal.condition)
-    const n = await saveHandoff(io, renderHandoff(goal, key, io.now(), git, note))
+    const handoff = renderHandoff(goal, key, io.now(), git, note)
+    const n = await saveHandoff(io, handoff)
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
+    // A packet of placeholders would replace the conversation with nothing: keep it, as after a failed compaction.
+    if ('error' in note) {
+      failedRotation.add(key)
+      return await skipped(`the handoff writer failed: ${note.error}`)
+    }
+    return await rotate($, key, goal, handoff, now)
   } catch (err) {
+    failedRotation.add(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
+    return false
   }
+}
+
+// The Rotator (ADR 0003, H1): /compact through $.command.run (headless and
+// interactive alike), awaited here at turn.complete, the tested call site (M0
+// U7); our session.compact hook answers it with the packet. The handoff is on
+// disk before the compaction starts.
+async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined): Promise<boolean> {
+  const io = engineIO($)
+  packet = rotationPacket(handoff, goal.rotations + 1)
+  try {
+    await $.command.run({ command: 'compact' })
+    // Still set: no compaction reached our hook (skipped, or another plugin answered it).
+    if (packet !== undefined) throw new Error('the compaction did not reach Ralph (skipped or answered elsewhere)')
+  } catch (err) {
+    failedRotation.add(key)
+    $.ui.toast(`ralph: could not rotate the context: ${String(err)}`)
+    await appendEvent(io, { event: 'failed', key, during: 'rotate', reason: String(err) }).catch(() => undefined)
+    return false
+  } finally {
+    packet = undefined
+  }
+  // The context was compacted: a count that can't be written is logged, the rotation still stands.
+  failedRotation.delete(key)
+  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }).catch(err =>
+    appendEvent(io, { event: 'failed', key, during: 'record-rotation', reason: String(err) }).catch(() => undefined),
+  )
+  return true
 }
 
 async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
@@ -175,6 +236,7 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
 export const register: Register = (on, options) => {
   // An invalid value turns rotation off (the goal is still kept) and says why, rather than failing the load.
   rotation = rotationConfig(options)
+  failedRotation.clear()
   on('session.start', async ($, e, next) => {
     if ('error' in rotation) $.ui.toast(`ralph: rotation is off: ${rotation.error}`)
     await $.command.register({
@@ -251,6 +313,32 @@ export const register: Register = (on, options) => {
 
   // Each main-thread turn: settle the record from the native goal's verdict
   // and redraw the status line with the context use now exact (M0 U5).
+  // A /goal run is one turn: the native goal is a Stop hook that blocks the
+  // turn's end until it is met, so turn.complete comes only at the end (live,
+  // 2.1.336). Where it blocks and a rotation is due, Ralph lets the turn end
+  // instead: turn.complete rotates, then resumes the run with the verdict.
+  on('classic.Stop', async ($, e, next) => {
+    const result = await next(e)
+    if (!result.block) return result
+    try {
+      const key = sessionKey(AGENT, await $.session.id())
+      if (failedRotation.has(key)) return result
+      const goal = await goalFor(engineIO($), key)
+      const now = await usage($)
+      if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
+      // Only the native goal's own verdict, `[<condition>]: …` (2.1.336); another hook's block stands.
+      if (!result.block.startsWith(`[${goal.condition}]: `)) return result
+      if (boundarySkip({ isAborted: false, reason: 'answer' }, await $.agent.list())) return result
+      // A build the rotation would refuse at turn.complete: keep the goal's block.
+      if (!versionAtLeast((await $.session.version()).base, MIN_CLAUDE_CODE)) return result
+    } catch {
+      return result
+    }
+    resumeWith = result.block
+    const { block: _, stopReason: __, ...rest } = result
+    return rest
+  })
+
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined) {
@@ -260,10 +348,31 @@ export const register: Register = (on, options) => {
         const key = sessionKey(AGENT, await $.session.id())
         const goal = await settledGoal($, key, TRANSCRIPT_CHUNK)
         await refreshStatus($, key, goal)
-        await monitor($, key, goal, await usage($), e)
+        if (await monitor($, key, goal, await usage($), e)) await refreshStatus($, key)
       })().catch(() => undefined)
+      // Rotated or not, a /goal run Ralph ended goes on, unless the user interrupted it.
+      // An interrupted turn is the user's to go on with.
+      if (resumeWith !== undefined && e.isAborted) resumeWith = undefined
+      if (resumeWith !== undefined) {
+        const verdict = resumeWith
+        resumeWith = undefined
+        await $.prompt.submit({ text: resumePrompt(verdict) }).catch(async err => {
+          $.ui.toast(`ralph: could not resume the /goal after a rotation (${String(err)}): send any prompt to go on`)
+          await appendEvent(engineIO($), { event: 'failed', during: 'resume', reason: String(err) }).catch(() => undefined)
+        })
+      }
     }
     return result
+  })
+
+  // Ralph's own compaction (the packet is set): the conversation becomes the
+  // packet. An auto compaction that lands first, or a subagent's, keeps core's
+  // summary and leaves the packet for ours (ADR 0003).
+  on('session.compact', async ($, e, next) => {
+    if (packet === undefined || e.agentId !== undefined || e.trigger === 'auto' || e.trigger === 'precompute') return next(e)
+    const text = packet
+    packet = undefined
+    return { messages: [{ role: 'user', text, toolUses: [] }] }
   })
 
   on('command.run', { command: 'ralph' }, async ($, e) => {

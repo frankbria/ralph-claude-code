@@ -16,7 +16,9 @@ What the plugin hooks and does in a session:
 | `session.end` (`reason: clear`) | for an `active` goal, reads the old session's transcript back from the end (1 MiB steps that each re-read the step after, at most 64 MiB) until a `goal_status` record turns up, while `$.session` still answers for the old session |
 | `classic.SessionStart` (`source: clear`) | settles the old goal (`carryGoalAcrossClear`): shown **met** or **cleared** in the transcript → marked so, never re-armed; still active → moved to `claude-code:<newId>` and re-armed with `$.command.run({ command: 'goal', args })` from a timer (not inside the hook, ADR 0003), which first re-checks that the goal is still active (a `/goal clear` in between wins). Logs `carried`, then `rearmed` (or `failed`, toasted). A goal Ralph has as `cleared`/`met` is never re-armed |
 | `classic.SessionStart` (`source: compact`) | the native goal survives compaction (M0 U9): logs `compacted` with the goal's state and runs nothing |
-| `turn.complete` (main thread only) | settles an `active`/`paused` goal from the transcript (the native verdict `met`, or a native clear → marked so) and redraws the status line with the exact context use (M0 U5). Then the **Context Monitor**: for an `active` goal whose context reached the threshold (Settings), only at a **clean boundary**: never after an interrupted turn (`isAborted`), a turn whose `reason` is not `answer` (error, refusal), or while a subagent is `pending`, `running` or `waiting` (`$.agent.list()`). There it runs `git status --porcelain=v1 --branch`, then the **Handoff Writer**: `$.model.fork` asks the session's own model (from the warm prompt cache, M0 U6) for sections 2–7 of the vision §4.3 template, and Ralph writes `.ralph/handoff.md` with all seven (1. Goal, verbatim from Ralph's record; 2. Done so far; 3. Evidence to re-surface; 4. In flight; 5. Next steps; 6. Dead ends; 7. Pointers) plus the repository state as Ralph ran it. A section the fork left out, or a fork that could not answer, still gets its heading with the reason. The handoff before it is archived to `.ralph/handoffs/NN.md` (a ring of 20: handoff *n* goes to slot *n* mod 20; each file's first line is `<!-- ralph-handoff n -->`). Logged `handoff` with `n` (and `writer: <reason>` when the fork failed); otherwise it logs `rotation-skipped` with the reason (`aborted`, `turn-error`, `subagents-running (2)`). The rotation itself is #417 |
+| `turn.complete` (main thread only) | settles an `active`/`paused` goal from the transcript (the native verdict `met`, or a native clear → marked so) and redraws the status line with the exact context use (M0 U5). Then the **Context Monitor**: for an `active` goal whose context reached the threshold (Settings), only at a **clean boundary**: never after an interrupted turn (`isAborted`), a turn whose `reason` is not `answer` (error, refusal), or while a subagent is `pending`, `running` or `waiting` (`$.agent.list()`). There it runs `git status --porcelain=v1 --branch`, then the **Handoff Writer**: `$.model.fork` asks the session's own model (from the warm prompt cache, M0 U6) for sections 2–7 of the vision §4.3 template, and Ralph writes `.ralph/handoff.md` with all seven (1. Goal, verbatim from Ralph's record; 2. Done so far; 3. Evidence to re-surface; 4. In flight; 5. Next steps; 6. Dead ends; 7. Pointers) plus the repository state as Ralph ran it. A section the fork left out, or a fork that could not answer, still gets its heading with the reason. The handoff before it is archived to `.ralph/handoffs/NN.md` (a ring of 20: handoff *n* goes to slot *n* mod 20; each file's first line is `<!-- ralph-handoff n -->`). Logged `handoff` with `n` (and `writer: <reason>` when the fork failed); otherwise it logs `rotation-skipped` with the reason (`aborted`, `turn-error`, `subagents-running (2)`, or `claude-code <v> is older than 2.1.332`). Then the **Rotator** (ADR 0003, H1: compaction is the rotation): `$.command.run({ command: 'compact' })`, answered by Ralph's own `session.compact` hook with the packet below; the session, its id and the native `/goal` stay (M0 U7, U9). The goal's `rotations` goes up by one and `rotated` is logged with `rotation` and `tokensBefore`; a compaction that is refused or never reaches Ralph is toasted and logged as `failed` (`during: rotate`), and the count stays (a count that can't be written after a compaction that happened is logged as `failed`, `during: record-rotation`) |
+| `classic.Stop` | a `/goal` run is one turn (the native goal blocks the turn's end at each check, so `turn.complete` comes only when the goal is met): where the goal's check blocks (not met: the block is the native goal's own verdict, `[<condition>]: …`; another Stop hook's block always stands) and a rotation is due for an `active` goal with no subagent working, Ralph drops the block so the turn ends there; `turn.complete` then rotates, and Ralph submits `Continue toward the /goal. Its last check said: <verdict>` as the next prompt, rotated or not (a refused submit is toasted: send any prompt to go on). Any other Stop result passes through unchanged |
+| `session.compact` | only for Ralph's own compaction (main thread, trigger not `auto`/`precompute`): the conversation becomes one user message, the **packet**: "Ralph rotated this session's context (rotation N)…", what to do first (rerun the commands under *3. Evidence to re-surface* and show their output, so the goal's evaluator sees progress again; continue from *4. In flight* and *5. Next steps*; never retry *6. Dead ends*), then the handoff. Every other compaction (`/compact` by hand, auto, a subagent's) keeps Claude Code's own summary |
 | `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): the goal, its state (settled from the transcript first), context use, rotation count and the rotation threshold (Settings). `/ralph pause`: an `active` goal becomes `paused`, so Ralph neither re-arms it after `/clear` nor (M2) rotates; the native `/goal` is not touched. `/ralph resume`: back to `active`; when a `/clear` ended the native goal while paused, it is re-armed from a timer |
 
 ## Settings
@@ -50,8 +52,8 @@ line when the session has no goal. Redrawn on `/goal`, `/ralph`, `/clear`,
 `/compact`, session start and every main-thread turn.
 
 It reads and writes files only under `.ralph/` through `$.fs` (writes are
-compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls,
-runs one process, read-only `git status` for the handoff (with `-c core.fsmonitor=false`, so a repository's fsmonitor hook does not run), and never approves a tool call (vision §8).
+compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls of its own (the handoff
+writer is a `$.model.fork` of the session's model), runs one process, read-only `git status` for the handoff (with `-c core.fsmonitor=false`, so a repository's fsmonitor hook does not run), and never approves a tool call (vision §8).
 
 ## Known limits
 
@@ -60,6 +62,19 @@ runs one process, read-only `git status` for the handoff (with `-c core.fsmonito
   between claiming the re-arm and running `/goal` loses it: run `/goal
   <condition>` by hand. A `/ralph pause` in that same instant leaves a native
   goal running under a `paused` record (pause never touches the native goal).
+- In a `/goal` run, a rotation shows as the turn ending and a prompt from
+  the ralph plugin starting the next one; the native goal's own block count
+  starts over with it.
+- After a failed rotation (`failed`, toasted), Ralph stops ending `/goal`
+  turns to rotate until a rotation succeeds at an ordinary turn end or the
+  session restarts, so a failure can't repeat at every goal check.
+- A rotation runs inside the turn's end: the fork that writes the handoff
+  (seconds, from the warm prompt cache) and the compaction hold the next
+  prompt until they finish.
+- Ralph cannot read the native goal's evaluator: the packet asks the model
+  to re-show the evidence, and the handoff carries the commands, but a
+  goal whose evidence cannot be rerun (a one-off output) is judged on what
+  the model restates.
 - The per-turn settle reads the transcript's last 1 MiB: a verdict followed
   by more than 1 MiB within the same turn shows on the status line only after
   `/ralph status` or `/clear` (full scan).
@@ -68,6 +83,7 @@ runs one process, read-only `git status` for the handoff (with `-c core.fsmonito
   the goal met long before that, otherwise Ralph re-arms it from its record.
 - The native goal's own pause (after repeated unmet checks) leaves no
   `goal_status` record (M0 U8), so Ralph still shows it as `active`.
+- Ralph tells the native goal's Stop block from another hook's by its text, `[<condition>]: …` (2.1.336). If a release changes it, Ralph stops rotating inside `/goal` runs (it never drops a block it can't place); re-check it with the drive scripts before moving the pin.
 - The transcript records Ralph reads are private to Claude Code; re-check
   them (spike/m0 drive scripts) before moving the Claude Code pin.
 - A `/goal <condition>` the native command rejects (none seen so far) still
