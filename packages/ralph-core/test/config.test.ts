@@ -42,6 +42,8 @@ test('the threshold is the lower of percent and tokens; none when rotation is of
   assert.equal(rotationThreshold(cfg({ rotateAtTokens: 400_000 }), 200_000), 120_000)
   assert.equal(rotationThreshold(cfg({ rotateAtTokens: 400_000 }), undefined), 400_000)
   assert.equal(rotationThreshold(cfg({}), undefined), undefined)
+  // 95% of a 201-token window is 190.95: due at 191, never at 190 (Codex review).
+  assert.equal(rotationThreshold(cfg({ rotateAtPercent: 95 }), 201), 191)
   assert.equal(rotationThreshold(cfg({ rotate: false }), 1_000_000), undefined)
 })
 

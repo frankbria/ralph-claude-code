@@ -39,7 +39,8 @@ export function rotationConfig(options: Readonly<Record<string, unknown>>): { co
 /** The token count a rotation is due at in this window: the lower of the two thresholds; undefined when none applies. */
 export function rotationThreshold(config: RotationConfig, window: number | undefined): number | undefined {
   if (!config.rotate) return undefined
-  const byPercent = config.atPercent && window ? Math.floor((window * config.atPercent) / 100) : undefined
+  // Rounded up: a rotation is due once context has reached the percent, never just under it.
+  const byPercent = config.atPercent && window ? Math.ceil((window * config.atPercent) / 100) : undefined
   const byTokens = config.atTokens || undefined
   if (byPercent === undefined) return byTokens
   return byTokens === undefined ? byPercent : Math.min(byPercent, byTokens)
