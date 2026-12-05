@@ -1,6 +1,6 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { compactions, context, events, git, goals, ralph, repo, slash, statusLines, toasts, endTurn, nativeStop, stopEvent, turnEnd, world } from './world.ts'
+import { compactions, context, events, git, goals, processes, ralph, repo, slash, statusLines, toasts, endTurn, nativeStop, stopEvent, turnEnd, world } from './world.ts'
 
 const C = 'all tests in test/auth pass'
 const S1 = 'claude-code:s1'
@@ -134,4 +134,52 @@ test('a new goal in the session starts the guards over: no wait inherited, and i
   expect(compactions).toHaveLength(2)
   expect(skips().filter(s => s?.startsWith('min-turns'))).toEqual([])
   expect(toasts.filter(t => t.includes('maxRotations'))).toHaveLength(2)
+})
+
+test('git diff never runs a configured external diff or textconv helper', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 0)
+
+  const diff = processes.find(p => / diff /.test(p))
+  expect(diff).toContain('--no-ext-diff')
+  expect(diff).toContain('--no-textconv')
+})
+
+test('an edit to a file git does not track yet is progress', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  repo.untracked = { 'src/new.ts': 'v1' }
+  await rotateThen($, 3)
+  repo.untracked = { 'src/new.ts': 'v2' }
+  await rotateThen($, 3)
+  repo.untracked = { 'src/new.ts': 'v3' }
+  await rotateThen($, 3)
+
+  expect(compactions).toHaveLength(3)
+  expect(goals()[S1]?.state).toBe('active')
+  expect(processes.find(p => p.includes('hash-object'))).toContain('--no-filters')
+})
+
+test('reissuing the same /goal keeps the guards: no early rotation, no second max-rotations warning', { options: { maxRotations: 1 } }, async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 0)
+  await rotateThen($, 0) // at the limit: warned once
+  await $.command.run(slash('goal', C)) // the same goal again: nothing new
+  await rotateThen($, 0)
+
+  expect(compactions).toHaveLength(1)
+  expect(toasts.filter(t => t.includes('maxRotations'))).toHaveLength(1)
+})
+
+test('at the goal check a blocked rotation is logged as rotation-skipped too', { options: { maxRotations: 1, minTurnsBetweenRotations: 0 } }, async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 0)
+  nativeStop.block = `[${C}]: not met yet`
+  context.tokens = 650_000
+
+  expect((await $.classic.Stop(stopEvent)).block).toBe(`[${C}]: not met yet`)
+  expect(skips()).toContain('max-rotations (1)')
 })

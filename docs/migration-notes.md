@@ -15,7 +15,7 @@ rotates the context. So the loop guards never stop the model: they stop
 
 | Classic | Plugin | Notes |
 |---|---|---|
-| `CB_NO_PROGRESS_THRESHOLD=3`: loops with no file changes → `OPEN` | `NO_PROGRESS_ROTATIONS` = 2: two rotations in a row with the repository unchanged → the goal is **paused** (`goal paused (no progress)` on the status line, a toast, a `paused` event with `reason: no progress`) | "Unchanged" = same `HEAD` and the same `git status` + `git diff HEAD` (hashed), leaving out Ralph's own `.ralph/` files. It stands in for "check results", which Ralph can't read. Not a git repository: the guard never fires |
+| `CB_NO_PROGRESS_THRESHOLD=3`: loops with no file changes → `OPEN` | `NO_PROGRESS_ROTATIONS` = 2: two rotations in a row with the repository unchanged → the goal is **paused** (`goal paused (no progress)` on the status line, a toast, a `paused` event with `reason: no progress`) | "Unchanged" = same `HEAD` and the same `git status`, `git diff HEAD` and untracked files' contents (hashed), leaving out Ralph's own `.ralph/` files. It stands in for "check results", which Ralph can't read. Not a git repository: the guard never fires |
 | `OPEN` halts the loop | `paused`: Ralph neither rotates nor re-arms the goal | The native `/goal` is never touched |
 | `HALF_OPEN`, `CB_COOLDOWN_MINUTES`, `CB_AUTO_RESET`, `--reset-circuit` | `/ralph resume` | Manual only; resume starts the no-progress count over |
 | `--calls` (API calls per hour), loop count | `maxRotations` (default 20, 0 = no limit) per goal; `minTurnsBetweenRotations` (default 3, 0 = none) | Both `userConfig`; reaching `maxRotations` is toasted once and logged as `rotation-skipped` `max-rotations (n)` |

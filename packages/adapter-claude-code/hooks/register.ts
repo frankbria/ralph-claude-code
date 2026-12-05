@@ -166,13 +166,24 @@ async function rotationBlocked($: EngineInterface, key: string, goal: GoalRecord
   return skip
 }
 
-// The repository's progress (#418): HEAD and a hash of status and diff; undefined when git can't tell.
+// shortcut: the first 1000 untracked files are hashed; past that an edit to a later one is missed, raise it if a goal needs more.
+const MAX_UNTRACKED = 1000
+
+// The repository's progress (#418): HEAD and a hash of status, diff and the
+// untracked files' contents; undefined when git can't tell. No external diff,
+// textconv or clean filter runs: Ralph's git calls execute nothing the repo configures.
 async function progressOf($: EngineInterface, git: GitStatus): Promise<string | undefined> {
   if ('error' in git) return undefined
   try {
     const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
-    const [head, diff] = [await run([...GIT, 'rev-parse', 'HEAD']), await run([...GIT, 'diff', 'HEAD', '--', '.', ':(exclude).ralph'])]
-    return head.exitCode === 0 && diff.exitCode === 0 ? progressFingerprint({ head: head.stdout, status: git.output, diff: diff.stdout }) : undefined
+    const head = await run([...GIT, 'rev-parse', 'HEAD'])
+    const diff = await run([...GIT, 'diff', '--no-ext-diff', '--no-textconv', 'HEAD', '--', '.', ':(exclude).ralph'])
+    const others = await run([...GIT, 'ls-files', '--others', '--exclude-standard', '-z', '--', '.', ':(exclude).ralph'])
+    if (head.exitCode !== 0 || diff.exitCode !== 0 || others.exitCode !== 0) return undefined
+    const paths = others.stdout.split('\0').filter(Boolean).slice(0, MAX_UNTRACKED)
+    const hashes = paths.length > 0 ? await run([...GIT, 'hash-object', '--no-filters', '--', ...paths]) : undefined
+    if (hashes && hashes.exitCode !== 0) return undefined
+    return progressFingerprint({ head: head.stdout, status: git.output, diff: `${diff.stdout}\0${paths.join('\0')}\0${hashes?.stdout ?? ''}` })
   } catch {
     return undefined
   }
@@ -300,9 +311,10 @@ export const register: Register = (on, options) => {
     try {
       const sessionId = await $.session.id()
       key = sessionKey(AGENT, sessionId)
-      await onGoalCommand(io, key, sessionId, e.args)
-      // A new goal (or a clear) starts the loop guards over; bare /goal changes nothing.
-      if (e.args.trim()) {
+      const before = await goalFor(io, key)
+      const after = await onGoalCommand(io, key, sessionId, e.args)
+      // A new goal (or a clear) starts the loop guards over; bare /goal, or the same goal again, changes nothing.
+      if (after?.condition !== before?.condition || after?.state !== before?.state) {
         turnsSince.delete(key)
         warnedMax.delete(key)
         failedRotation.delete(key)
@@ -377,7 +389,11 @@ export const register: Register = (on, options) => {
       if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
       // Only the native goal's own verdict, `[<condition>]: …` (2.1.336); another hook's block stands.
       if (!result.block.startsWith(`[${goal.condition}]: `)) return result
-      if (await rotationBlocked($, key, goal, { isAborted: false, reason: 'answer' })) return result
+      const skip = await rotationBlocked($, key, goal, { isAborted: false, reason: 'answer' })
+      if (skip) {
+        await appendEvent(engineIO($), { event: 'rotation-skipped', key, reason: skip, tokens: now?.tokens })
+        return result
+      }
       // A build the rotation would refuse at turn.complete: keep the goal's block.
       if (!versionAtLeast((await $.session.version()).base, MIN_CLAUDE_CODE)) return result
     } catch {

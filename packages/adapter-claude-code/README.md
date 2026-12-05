@@ -31,12 +31,12 @@ Rotation thresholds are the plugin's `userConfig` (`/config`, or
 | `rotate` | `true` | Rotate the context of a long goal at the threshold. `false`: Ralph only keeps the goal. |
 | `rotateAtPercent` | `60` | Rotate once context reaches this percent of the model's window: a whole number from 1 to 95, or 0 for off. |
 | `rotateAtTokens` | `0` (off) | Rotate once context reaches this many tokens: a whole number, or 0 for off. |
-| `minTurnsBetweenRotations` | `3` | Model responses (each `classic.Stop`, also inside a `/goal` run) since Ralph's last rotation in this session before the next: a whole number, 0 for none. The first rotation in a session (or after a reload) never waits. |
+| `minTurnsBetweenRotations` | `3` | Model responses (each `classic.Stop`, also inside a `/goal` run) since Ralph's last rotation in this session before the next: a whole number, 0 for none. The first rotation in a session (or after a reload), or of a new goal, never waits; `/goal` with the same condition again changes nothing. |
 | `maxRotations` | `20` | Most rotations for one goal: a whole number, 0 for no limit. Past it the goal runs on, Ralph says so once (toast), and Claude Code compacts on its own. |
 
 **No-progress pause** (not a setting): when a rotation is due and the
 repository is unchanged since the last rotation (same `HEAD`, `git status`
-and `git diff HEAD`, leaving out Ralph's own `.ralph/` files), for the second rotation in a row, Ralph pauses the goal
+`git diff HEAD` and the untracked files' contents, leaving out Ralph's own `.ralph/` files), for the second rotation in a row, Ralph pauses the goal
 instead of rotating: a toast, the status line `goal paused (no progress)`, a
 `paused` event with `reason: no progress`. The native `/goal` keeps running;
 `/ralph resume` rotates again with the count started over. Outside a git
@@ -64,7 +64,7 @@ line when the session has no goal. Redrawn on `/goal`, `/ralph`, `/clear`,
 
 It reads and writes files only under `.ralph/` through `$.fs` (writes are
 compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls of its own (the handoff
-writer is a `$.model.fork` of the session's model), runs read-only git only (`git status`, `git rev-parse HEAD`, `git diff HEAD`) for the handoff and the no-progress guard (with `-c core.fsmonitor=false`, so a repository's fsmonitor hook does not run), and never approves a tool call (vision §8).
+writer is a `$.model.fork` of the session's model), runs read-only git only (`git status`, `git rev-parse HEAD`, `git diff HEAD`, `git ls-files --others`, `git hash-object`) for the handoff and the no-progress guard (with `-c core.fsmonitor=false`, `--no-ext-diff --no-textconv` and `--no-filters`, so no fsmonitor hook, external diff, textconv or clean filter the repository configures runs), and never approves a tool call (vision §8).
 
 ## Known limits
 
