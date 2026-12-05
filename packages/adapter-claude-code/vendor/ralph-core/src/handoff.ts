@@ -59,6 +59,26 @@ export function handoffPrompt(condition: string): string {
   ].join('\n')
 }
 
+/**
+ * One line through CommonMark's fence rule: a fence opens on ``` or ~~~ (3 or
+ * more) and closes on the same character, at least as long, with nothing after.
+ */
+function fenceStep(fence: string | undefined, line: string): { fence: string | undefined; isFence: boolean } {
+  const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+  if (!marker) return { fence, isFence: false }
+  const [, run = '', rest = ''] = marker
+  if (fence === undefined) return { fence: run, isFence: true }
+  if (run[0] === fence[0] && run.length >= fence.length && !rest.trim()) return { fence: undefined, isFence: true }
+  return { fence, isFence: false }
+}
+
+/** Text with a fence it leaves open closed, so it can't swallow what follows it in the note. */
+function closeFences(text: string): string {
+  let fence: string | undefined
+  for (const line of text.split('\n')) fence = fenceStep(fence, line).fence
+  return fence === undefined ? text : `${text}\n${fence}`
+}
+
 /** Sections 2–7 of the fork's text by number; a heading the fork left out is absent. */
 export function parseHandoff(text: string): Map<number, string> {
   const sections = new Map<number, string>()
@@ -67,21 +87,13 @@ export function parseHandoff(text: string): Map<number, string> {
   const close = () => {
     if (current !== undefined && !sections.has(current)) sections.set(current, lines.join('\n').replace(/^(\s*\n)+/, '').trimEnd()) // blank lines only: an indented code block keeps its first line's indent
   }
-  // Inside a fenced block a `# 5. …` line is a shell comment, not a heading. CommonMark:
-  // a fence closes on the same character, at least as long, with nothing after it.
+  // Inside a fenced block a `# 5. …` line is a shell comment, not a heading.
   let fence: string | undefined
   for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
-    let isFence = false
-    if (fence === undefined && marker) {
-      fence = marker[1]
-      isFence = true
-    } else if (fence !== undefined && marker && marker[1]?.[0] === fence[0] && (marker[1]?.length ?? 0) >= fence.length && !marker[2]?.trim()) {
-      fence = undefined
-      isFence = true
-    }
+    const step = fenceStep(fence, line)
+    fence = step.fence
     // `## 3. Evidence …`, `### 3) …`; the number decides, the words may vary.
-    const heading = fence === undefined && !isFence ? /^#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
+    const heading = fence === undefined && !step.isFence ? /^#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
     if (heading) {
       close()
       current = Number(heading[1])
@@ -101,7 +113,7 @@ export function renderHandoff(goal: GoalRecord, key: string, at: string, git: Gi
   const missing = 'error' in note ? `(not written: the handoff writer failed: ${display(note.error)})` : '(not written: the handoff writer left this section out)'
   const body = HANDOFF_SECTIONS.map((title, i) => {
     const n = i + 1
-    const text = n === 1 ? block(goal.condition) : sections.get(n) ? clean(sections.get(n) as string) : missing
+    const text = n === 1 ? block(goal.condition) : sections.get(n) ? closeFences(clean(sections.get(n) as string)) : missing
     return `## ${n}. ${title}\n\n${text}\n`
   })
   return [`# Ralph handoff`, ``, `Session ${display(key)}, ${at}, before rotation ${goal.rotations + 1}.`, ``, ...body, gitStatusSection(git)].join('\n')

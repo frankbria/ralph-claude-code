@@ -109,3 +109,9 @@ test('a stale writer never replaces a newer handoff in its archive slot', async 
   await saveHandoff(io, 'next\n')
   assert.match(text('.ralph/handoffs/01.md') ?? '', /ralph-handoff 21/)
 })
+
+test('a fence the fork leaves open is closed in its section, so later sections stay outside it', () => {
+  const goal = { sessionId: 's1', condition: 'c', state: 'active' as const, createdAt: '', updatedAt: '', rotations: 0 }
+  const note = renderHandoff(goal, 'k', 't', { output: '' }, { text: '## 7. Pointers\n````sh\nnpm test' })
+  assert.match(note, /## 7\. Pointers\n\n````sh\nnpm test\n````\n/)
+})
