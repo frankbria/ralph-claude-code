@@ -23,17 +23,23 @@ const repo = async (goals?: object) => {
   return dir
 }
 
-test('node IO reads null for a missing file and keeps the ifVersion contract', async () => {
-  const io = nodeIO(await repo())
+test('node IO reads a file and null for a missing one, and refuses every write', async () => {
+  const root = await repo({})
+  const io = nodeIO(root)
   assert.equal(await io.read('.ralph/x.json'), null)
-  assert.equal(await io.write('.ralph/x.json', 'a', { ifVersion: 5 }), false)
-  assert.equal(await io.write('.ralph/x.json', 'a', { ifVersion: 0 }), true)
-  const first = await io.read('.ralph/x.json')
-  assert.equal(first?.text, 'a')
-  assert.equal(await io.write('.ralph/x.json', 'b', { ifVersion: 0 }), false)
-  assert.equal(await io.write('.ralph/x.json', 'b', { ifVersion: first?.version }), true)
-  assert.equal((await io.read('.ralph/x.json'))?.text, 'b')
-  assert.equal(await io.write('.ralph/x.json', 'c', { ifVersion: first?.version }), false)
+  assert.match((await io.read('.ralph/goal.json'))?.text ?? '', /"version":1/)
+  // Read-only until the CLI writes under a lock (#442): a write never lands, with or without ifVersion.
+  await assert.rejects(io.write('.ralph/goal.json', 'x', { ifVersion: 0 }), /read-only/)
+  await assert.rejects(io.write('.ralph/new.json', 'x'), /read-only/)
+  assert.equal(await io.read('.ralph/new.json'), null)
+})
+
+test('node IO refuses a FIFO without hanging, and a file over the 4 MiB cap', async () => {
+  const root = await repo({})
+  await promisify(execFile)('mkfifo', [join(root, '.ralph/fifo')])
+  await assert.rejects(nodeIO(root).read('.ralph/fifo'), /not a regular file/)
+  await writeFile(join(root, '.ralph/big'), Buffer.alloc(4 * 2 ** 20 + 1, 97))
+  await assert.rejects(nodeIO(root).read('.ralph/big'), /not a regular file/)
 })
 
 test('status lists every recorded goal', async () => {

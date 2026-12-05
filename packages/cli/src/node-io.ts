@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { resolve } from 'node:path'
 
 import type { IO } from '../../context-packet/src/index.ts'
 
@@ -10,33 +11,34 @@ const versionOf = (text: string): number => parseInt(createHash('sha256').update
 /** The largest file read, as `$.fs.read` caps it. */
 const MAX_READ = 4 * 2 ** 20
 
-/** ralph-core's IO over Node's file system, paths relative to `root`. */
+/**
+ * ralph-core's IO over Node's file system, paths relative to `root`. Read
+ * only: `write` refuses. Node has no compare-and-swap on a file, so a CLI
+ * that writes `.ralph/` needs temp-file + rename under a lock first (#442).
+ */
 export function nodeIO(root: string): IO {
-  const read: IO['read'] = async path => {
-    try {
-      const full = resolve(root, path)
-      // `.ralph/` can be committed: a link to /dev/zero or a FIFO must not hang or exhaust memory.
-      // shortcut: stat then read is not one step (a swap in between gets past it); fine for a
-      // local read-only CLI, read through one opened handle if the CLI ever runs unattended.
-      const info = await stat(full)
-      if (!info.isFile() || info.size > MAX_READ) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
-      const text = await readFile(full, 'utf8')
-      return { text, version: versionOf(text) }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw err
-    }
-  }
   return {
-    read,
-    async write(path, text, options) {
-      // shortcut: check-then-write is not atomic against another writer; fine
-      // while the CLI only reads, use a lock file once it writes goal.json.
-      if (options?.ifVersion !== undefined && ((await read(path))?.version ?? 0) !== options.ifVersion) return false
-      const full = resolve(root, path)
-      await mkdir(dirname(full), { recursive: true })
-      await writeFile(full, text)
-      return true
+    async read(path) {
+      let file
+      try {
+        // One handle for the check and the read, so a swap in between can't get past the check.
+        // O_NONBLOCK: opening a FIFO (`.ralph/` can be committed) must not hang.
+        file = await open(resolve(root, path), constants.O_RDONLY | constants.O_NONBLOCK)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw err
+      }
+      try {
+        const info = await file.stat()
+        if (!info.isFile() || info.size > MAX_READ) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
+        const text = await file.readFile('utf8')
+        return { text, version: versionOf(text) }
+      } finally {
+        await file.close()
+      }
+    },
+    async write(path) {
+      throw new Error(`${path}: the ralph CLI is read-only`)
     },
     now: () => new Date().toISOString(),
   }

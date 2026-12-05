@@ -34,7 +34,7 @@ test('pause stops Ralph without touching the native goal; resume reverses it', a
   await $.command.run(slash('goal', C))
 
   const paused = await $.command.run(ralph('pause'))
-  expect(paused.text).toContain('paused')
+  expect(paused.text).toContain('the native /goal keeps running')
   expect(goals()['claude-code:s1']?.state).toBe('paused')
   const resumed = await $.command.run(ralph('resume'))
   expect(resumed.text).toBe('resumed')
@@ -155,7 +155,8 @@ test('a goal paused after /clear but before the re-arm timer ran is re-armed on 
   await $.command.run(slash('goal', C))
 
   await clear($, 's2')
-  await $.command.run(ralph('pause')) // before the timer
+  // Before the timer: the native goal ended at /clear and is not re-armed yet.
+  expect((await $.command.run(ralph('pause'))).text).toContain('the native /goal is not running')
   await clock.settle()
   expect(ran).toEqual([`goal ${C}`])
 

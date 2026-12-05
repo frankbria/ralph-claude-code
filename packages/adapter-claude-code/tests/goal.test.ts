@@ -27,6 +27,15 @@ test('/goal clear marks the goal cleared and logs it', async ($, on) => {
   expect(ran).toEqual(['goal tests pass', 'goal clear'])
 })
 
+test('/goal Stop (a native alias of clear) marks the goal cleared, not a new goal', async ($, on) => {
+  world(on)
+
+  await $.command.run(slash('goal', 'tests pass'))
+  await $.command.run(slash('goal', 'Stop'))
+
+  expect(goals()['claude-code:s1']).toEqual(expect.objectContaining({ condition: 'tests pass', state: 'cleared' }))
+})
+
 test('two sessions in the same repo keep separate goals', async ($, on) => {
   world(on)
 
