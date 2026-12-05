@@ -30,10 +30,17 @@ export function nodeIO(root: string): IO {
       }
       try {
         // Read one byte past the cap rather than trust the size: the file can grow after the stat.
+        if (!(await file.stat()).isFile()) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
         const buffer = Buffer.alloc(MAX_READ + 1)
-        const { bytesRead } = (await file.stat()).isFile() ? await file.read(buffer, 0, buffer.length, 0) : { bytesRead: Infinity }
-        if (bytesRead > MAX_READ) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
-        const text = buffer.toString('utf8', 0, bytesRead)
+        // A read may return fewer bytes than asked: go on until end of file or one byte past the cap.
+        let size = 0
+        while (size < buffer.length) {
+          const { bytesRead } = await file.read(buffer, size, buffer.length - size, size)
+          if (bytesRead === 0) break
+          size += bytesRead
+        }
+        if (size > MAX_READ) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
+        const text = buffer.toString('utf8', 0, size)
         return { text, version: versionOf(text) }
       } finally {
         await file.close()
