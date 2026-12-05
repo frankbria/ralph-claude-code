@@ -38,6 +38,19 @@ test('/goal clear marks the goal cleared; a cleared goal is not cleared twice', 
   assert.deepEqual((await readEvents(io)).map(e => e.event), ['captured', 'cleared'])
 })
 
+test('the native clear aliases, in any case, clear the goal; a longer condition starting with one does not', async () => {
+  // As 2.1.333 and 2.1.336 answer them (`claude -p "/goal Clear"` → "No goal set").
+  for (const word of ['clear', 'Clear', 'STOP', 'off', ' reset ', 'none', 'Cancel']) {
+    const { io } = memoryIO()
+    await onGoalCommand(io, S1, 's1', 'tests pass')
+    assert.equal((await onGoalCommand(io, S1, 's1', word))?.state, 'cleared', word)
+  }
+  const { io } = memoryIO()
+  await onGoalCommand(io, S1, 's1', 'tests pass')
+  assert.deepEqual(await onGoalCommand(io, S1, 's1', 'clear the cache dir exists'), await goalFor(io, S1))
+  assert.equal((await goalFor(io, S1))?.condition, 'clear the cache dir exists')
+})
+
 test('/goal clear leaves a met goal met', async () => {
   const { io } = memoryIO()
   await onGoalCommand(io, S1, 's1', 'tests pass')

@@ -36,7 +36,8 @@ Private, not published.
 - **Goal Keeper** (`onGoalCommand(io, key, sessionId, args)`): `/goal
   <condition>` starts an `active` goal (the same condition while it is
   `active` or `paused` keeps the running record; another condition replaces
-  it with a fresh one), `/goal clear` marks it `cleared` (a `met` or
+  it with a fresh one), `/goal clear` (or an alias the native `/goal` takes for it, in any case:
+  `CLEAR_WORDS`) marks it `cleared` (a `met` or
   `cleared` goal is left as is), a bare `/goal` changes nothing.
 - **Restore after /clear** (`carryGoalAcrossClear(io, fromKey, to, native)`):
   `native` is what the old session's transcript last said about its goal
@@ -83,7 +84,7 @@ Private, not published.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
   `readGoals`, `goalFor`, `updateGoals`, `MAX_ENDED_GOALS`, `MAX_RUNNING_GOALS`, `onGoalCommand`, `updateFile`,
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
-  `readEvents`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
+  `readEvents`, `CLEAR_WORDS`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
   `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`.
 

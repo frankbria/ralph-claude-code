@@ -98,9 +98,13 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
   if (!before) return 'no goal recorded for this session'
   if (sub === 'pause') {
     if (before.state !== 'active') return `goal ${before.state}: nothing to pause`
-    await pauseGoal(io, key)
+    // The record as paused, not `before`: a re-arm timer may have run in between.
+    const paused = await pauseGoal(io, key)
     await refreshStatus($, key)
-    return 'paused: Ralph will not re-arm or rotate this goal until /ralph resume; the native /goal keeps running'
+    // A goal waiting for its re-arm has no native /goal running (the /clear ended it).
+    return paused?.needsRearm
+      ? 'paused: Ralph will not re-arm or rotate this goal until /ralph resume; the native /goal is not running (it ended at /clear and was not re-armed yet)'
+      : 'paused: Ralph will not re-arm or rotate this goal until /ralph resume; the native /goal keeps running'
   }
   // An active goal still flagged lost its re-arm (refused): resume retries it.
   if (before.state !== 'paused' && !(before.state === 'active' && before.needsRearm)) return `goal ${before.state}: nothing to resume`

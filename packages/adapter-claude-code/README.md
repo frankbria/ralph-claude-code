@@ -12,7 +12,7 @@ What the plugin hooks and does in a session:
 | Event | What Ralph does |
 |---|---|
 | `session.start` | registers the `/ralph` command; draws the status line |
-| `command.run` on `goal` | records what `/goal` did in `.ralph/goal.json` under `claude-code:<sessionId>` (a condition → `active`, `clear` → `cleared`, bare `/goal` → nothing) and appends the change to `.ralph/events.jsonl`, **before** the native `/goal` runs. A failure (e.g. an unreadable `goal.json`, which is never overwritten) is toasted and logged as `failed`; the native `/goal` runs regardless |
+| `command.run` on `goal` | records what `/goal` did in `.ralph/goal.json` under `claude-code:<sessionId>` (a condition → `active`, `clear` or an alias the native `/goal` takes for it, any case: `stop`, `off`, `reset`, `none`, `cancel` → `cleared`; bare `/goal` → nothing) and appends the change to `.ralph/events.jsonl`, **before** the native `/goal` runs. A failure (e.g. an unreadable `goal.json`, which is never overwritten) is toasted and logged as `failed`; the native `/goal` runs regardless |
 | `session.end` (`reason: clear`) | for an `active` goal, reads the old session's transcript back from the end (1 MiB steps that each re-read the step after, at most 64 MiB) until a `goal_status` record turns up, while `$.session` still answers for the old session |
 | `classic.SessionStart` (`source: clear`) | settles the old goal (`carryGoalAcrossClear`): shown **met** or **cleared** in the transcript → marked so, never re-armed; still active → moved to `claude-code:<newId>` and re-armed with `$.command.run({ command: 'goal', args })` from a timer (not inside the hook, ADR 0003), which first re-checks that the goal is still active (a `/goal clear` in between wins). Logs `carried`, then `rearmed` (or `failed`, toasted). A goal Ralph has as `cleared`/`met` is never re-armed |
 | `classic.SessionStart` (`source: compact`) | the native goal survives compaction (M0 U9): logs `compacted` with the goal's state and runs nothing |
@@ -45,6 +45,22 @@ runs no processes and never approves a tool call (vision §8).
   `goal_status` record (M0 U8), so Ralph still shows it as `active`.
 - The transcript records Ralph reads are private to Claude Code; re-check
   them (spike/m0 drive scripts) before moving the Claude Code pin.
+- A `/goal <condition>` the native command rejects (none seen so far) still
+  stands as `active` in Ralph's record: Ralph records before the native
+  command runs and has no way to read its answer (M0 U8).
+
+## Upgrading Claude Code
+
+Before moving the `@anthropic-ai/claude-code` pin in `.github/workflows/test.yml`:
+
+1. Re-run the spike/m0 drive scripts (U7, U9): compaction must keep the goal,
+   and the `goal_status` transcript records must keep their shape.
+2. Check what the native `/goal` takes as `clear`. In an empty directory,
+   `claude -p "/goal <word>" --max-turns 1` prints `No goal set` for a clear
+   word and starts a turn for a condition. On 2.1.333 and 2.1.336 the whole
+   argument, in any case, is `clear` for `clear`, `stop`, `off`, `reset`,
+   `none` and `cancel` (`CLEAR_WORDS` in ralph-core), and `clear the cache`
+   is a condition. Update `CLEAR_WORDS` and its tests when that changes.
 
 ## Run it
 
