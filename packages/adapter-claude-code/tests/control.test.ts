@@ -17,7 +17,7 @@ test('/ralph status prints the goal, its state, context usage and the rotation c
 
   const { text } = await $.command.run(ralph('status'))
 
-  expect(text).toBe(`goal active\ncondition: ${C}\ncontext: 212K/1M tokens\nrotations: 0`)
+  expect(text).toBe(`goal active\ncondition: ${C}\ncontext: 212K/1M tokens\nrotations: 0\nrotation: at 600K: 60% of the window`)
 })
 
 test('/ralph status reports a goal the native evaluator judged met as met', async ($, on) => {

@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { DEFAULT_ROTATION, rotationConfig, rotationDue, rotationSummary, rotationThreshold, statusReport } from '../src/index.ts'
+
+test('no options: the defaults (rotate at 60% of the window)', () => {
+  assert.deepEqual(rotationConfig({}), { config: DEFAULT_ROTATION })
+  assert.deepEqual(DEFAULT_ROTATION, { rotate: true, atPercent: 60, atTokens: 0 })
+})
+
+test('valid thresholds are taken as given', () => {
+  assert.deepEqual(rotationConfig({ rotateAtPercent: 0, rotateAtTokens: 600_000 }), { config: { rotate: true, atPercent: 0, atTokens: 600_000 } })
+  assert.deepEqual(rotationConfig({ rotate: false, rotateAtPercent: 0, rotateAtTokens: 0 }), { config: { rotate: false, atPercent: 0, atTokens: 0 } })
+  assert.deepEqual(rotationConfig({ rotateAtPercent: 95 }), { config: { rotate: true, atPercent: 95, atTokens: 0 } })
+})
+
+test('invalid values are rejected with a message naming the field', () => {
+  for (const [options, field] of [
+    [{ rotateAtPercent: 96 }, /rotateAtPercent must be a whole number from 0 \(off\) to 95, not 96/],
+    [{ rotateAtPercent: -1 }, /rotateAtPercent/],
+    [{ rotateAtPercent: 50.5 }, /rotateAtPercent/],
+    [{ rotateAtPercent: '60' }, /rotateAtPercent .* not "60"/],
+    [{ rotateAtTokens: -5 }, /rotateAtTokens must be a whole number, 0 \(off\) or more, not -5/],
+    [{ rotateAtTokens: 1.5 }, /rotateAtTokens/],
+    [{ rotate: 'yes' }, /rotate must be true or false/],
+    [{ rotateAtPercent: 0, rotateAtTokens: 0 }, /both 0/],
+  ] as const) {
+    const result = rotationConfig(options)
+    assert.ok('error' in result, JSON.stringify(options))
+    assert.match(result.error, field)
+  }
+})
+
+test('the threshold is the lower of percent and tokens; none when rotation is off', () => {
+  const cfg = (o: Record<string, unknown>) => {
+    const r = rotationConfig(o)
+    if ('error' in r) throw new Error(r.error)
+    return r.config
+  }
+  assert.equal(rotationThreshold(cfg({}), 1_000_000), 600_000)
+  assert.equal(rotationThreshold(cfg({ rotateAtTokens: 400_000 }), 1_000_000), 400_000)
+  assert.equal(rotationThreshold(cfg({ rotateAtTokens: 400_000 }), 200_000), 120_000)
+  assert.equal(rotationThreshold(cfg({ rotateAtTokens: 400_000 }), undefined), 400_000)
+  assert.equal(rotationThreshold(cfg({}), undefined), undefined)
+  assert.equal(rotationThreshold(cfg({ rotate: false }), 1_000_000), undefined)
+})
+
+test('a rotation is due at the threshold, never with unknown context', () => {
+  const { config } = rotationConfig({}) as { config: typeof DEFAULT_ROTATION }
+  assert.equal(rotationDue(config, { tokens: 599_999, window: 1_000_000 }), false)
+  assert.equal(rotationDue(config, { tokens: 600_000, window: 1_000_000 }), true)
+  assert.equal(rotationDue(config, { window: 1_000_000 }), false) // right after a compaction (M0 U5)
+  assert.equal(rotationDue(config, undefined), false)
+  assert.equal(rotationDue({ ...config, rotate: false }, { tokens: 900_000, window: 1_000_000 }), false)
+})
+
+test('/ralph status describes the rotation settings', () => {
+  assert.equal(rotationSummary(rotationConfig({}), 1_000_000), 'at 600K: 60% of the window')
+  assert.equal(rotationSummary(rotationConfig({ rotateAtTokens: 400_000 }), 1_000_000), 'at 400K: 60% of the window or 400K tokens, whichever comes first')
+  assert.equal(rotationSummary(rotationConfig({}), undefined), 'at 60% of the window')
+  assert.equal(rotationSummary(rotationConfig({ rotate: false }), 1_000_000), 'off (rotate is false)')
+  assert.match(rotationSummary(rotationConfig({ rotateAtPercent: 99 }), 1_000_000), /^off \(invalid setting: rotateAtPercent/)
+  const goal = { sessionId: 's1', condition: 'c', state: 'active' as const, createdAt: '', updatedAt: '', rotations: 0 }
+  assert.equal(statusReport(goal, undefined, 'at 600K: 60% of the window'), 'goal active\ncondition: c\nrotations: 0\nrotation: at 600K: 60% of the window')
+})

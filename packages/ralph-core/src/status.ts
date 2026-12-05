@@ -24,8 +24,8 @@ export function formatTokens(n: number): string {
 const context = (usage: ContextUsage | undefined): string | undefined =>
   usage?.window === undefined ? undefined : `${usage.tokens === undefined ? '?' : formatTokens(usage.tokens)}/${formatTokens(usage.window)}`
 
-/** The `/ralph status` report for one session's goal. */
-export function statusReport(goal: GoalRecord | undefined, usage?: ContextUsage): string {
+/** The `/ralph status` report for one session's goal; `rotation` describes the rotation settings (rotationSummary). */
+export function statusReport(goal: GoalRecord | undefined, usage?: ContextUsage, rotation?: string): string {
   if (!goal) return 'no goal recorded for this session'
   const ctx = context(usage)
   return [
@@ -33,6 +33,7 @@ export function statusReport(goal: GoalRecord | undefined, usage?: ContextUsage)
     `condition: ${display(goal.condition)}`,
     ...(ctx ? [`context: ${ctx} tokens`] : []),
     `rotations: ${goal.rotations}`,
+    ...(rotation ? [`rotation: ${display(rotation)}`] : []),
   ].join('\n')
 }
 

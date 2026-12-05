@@ -2,7 +2,30 @@
   "name": "ralph",
   "version": "0.1.0",
   "description": "Ralph: keeps a native /goal alive across /clear and /compact, with status, pause and resume",
-  "author": { "name": "Frank Bria", "url": "https://github.com/frankbria" },
+  "author": {
+    "name": "Frank Bria",
+    "url": "https://github.com/frankbria"
+  },
   "license": "MIT",
-  "repository": "https://github.com/frankbria/ralph-claude-code"
+  "repository": "https://github.com/frankbria/ralph-claude-code",
+  "userConfig": {
+    "rotate": {
+      "type": "boolean",
+      "title": "Rotate context",
+      "description": "Rotate the context of a long /goal (write a handoff, then compact) once it reaches the threshold below. Off: Ralph only keeps the goal.",
+      "default": true
+    },
+    "rotateAtPercent": {
+      "type": "number",
+      "title": "Rotate at percent of the window",
+      "description": "Rotate once context reaches this percent of the model's window, a whole number from 1 to 95; 0 turns this threshold off. With both thresholds set, the lower one counts.",
+      "default": 60
+    },
+    "rotateAtTokens": {
+      "type": "number",
+      "title": "Rotate at tokens",
+      "description": "Rotate once context reaches this many tokens, a whole number; 0 (the default) turns this threshold off. With both thresholds set, the lower one counts.",
+      "default": 0
+    }
+  }
 }

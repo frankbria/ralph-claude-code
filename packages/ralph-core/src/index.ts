@@ -1,3 +1,4 @@
+export * from './config.ts'
 export * from './control.ts'
 export * from './goals.ts'
 export * from './keeper.ts'

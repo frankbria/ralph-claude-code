@@ -17,7 +17,32 @@ What the plugin hooks and does in a session:
 | `classic.SessionStart` (`source: clear`) | settles the old goal (`carryGoalAcrossClear`): shown **met** or **cleared** in the transcript → marked so, never re-armed; still active → moved to `claude-code:<newId>` and re-armed with `$.command.run({ command: 'goal', args })` from a timer (not inside the hook, ADR 0003), which first re-checks that the goal is still active (a `/goal clear` in between wins). Logs `carried`, then `rearmed` (or `failed`, toasted). A goal Ralph has as `cleared`/`met` is never re-armed |
 | `classic.SessionStart` (`source: compact`) | the native goal survives compaction (M0 U9): logs `compacted` with the goal's state and runs nothing |
 | `turn.complete` (main thread only) | settles an `active`/`paused` goal from the transcript (the native verdict `met`, or a native clear → marked so) and redraws the status line with the exact context use (M0 U5) |
-| `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): the goal, its state (settled from the transcript first), context use and rotation count. `/ralph pause`: an `active` goal becomes `paused`, so Ralph neither re-arms it after `/clear` nor (M2) rotates; the native `/goal` is not touched. `/ralph resume`: back to `active`; when a `/clear` ended the native goal while paused, it is re-armed from a timer |
+| `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): the goal, its state (settled from the transcript first), context use, rotation count and the rotation threshold (Settings). `/ralph pause`: an `active` goal becomes `paused`, so Ralph neither re-arms it after `/clear` nor (M2) rotates; the native `/goal` is not touched. `/ralph resume`: back to `active`; when a `/clear` ended the native goal while paused, it is re-armed from a timer |
+
+## Settings
+
+Rotation thresholds are the plugin's `userConfig` (`/config`, or
+`pluginConfigs.ralph.options` in settings.json); a change reloads the module.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `rotate` | `true` | Rotate the context of a long goal at the threshold. `false`: Ralph only keeps the goal. |
+| `rotateAtPercent` | `60` | Rotate once context reaches this percent of the model's window: a whole number from 1 to 95, or 0 for off. |
+| `rotateAtTokens` | `0` (off) | Rotate once context reaches this many tokens: a whole number, or 0 for off. |
+
+With both thresholds set, the lower one counts (60% of a 1M window is 600K;
+`rotateAtTokens: 300000` makes it 300K, and 60% of a 200K window, 120K, beats
+both). The cap of 95% stays under Claude Code's own auto-compaction (97% in
+M0 U5). An invalid value (out of range, not a whole number, both thresholds 0
+with `rotate` on) turns rotation off for that load and says why: a toast at
+session start, and the `rotation:` line of `/ralph status`
+(`off (invalid setting: rotateAtPercent must be a whole number from 0 (off) to 95, not 99)`).
+The goal is still kept. A value of the wrong type (text where a number goes)
+is refused by Claude Code before the module loads, naming the field
+(`Rotate at percent of the window must be a number`): then no part of Ralph
+runs until it is fixed.
+
+`/ralph status` shows the threshold in force, e.g. `rotation: at 600K: 60% of the window`.
 
 **Status line** (`$.ui.status`): `ralph: goal active · ctx 212K/1M · rotation 3`
 (`ctx ?/1M` right after a compaction, when the engine has no count yet); no
