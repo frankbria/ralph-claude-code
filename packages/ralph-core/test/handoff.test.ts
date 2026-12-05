@@ -78,3 +78,9 @@ test('a handoff from before numbering is archived as 00', async () => {
   assert.equal(await saveHandoff(io, 'new\n'), 1)
   assert.equal(text('.ralph/handoffs/00.md'), 'old\n')
 })
+
+test('a header number past the safe integers counts as none: archived as 00, the next is 1', async () => {
+  const { io, text } = memoryIO({ [HANDOFF_FILE]: `<!-- ralph-handoff ${'9'.repeat(400)} -->\nold\n` })
+  assert.equal(await saveHandoff(io, 'new\n'), 1)
+  assert.match(text('.ralph/handoffs/00.md') ?? '', /old/)
+})

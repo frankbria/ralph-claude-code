@@ -105,7 +105,9 @@ const NUMBER = /^<!-- ralph-handoff (\d+) -->\n/
 export async function saveHandoff(io: IO, text: string): Promise<number> {
   let n = 1
   await updateFile(io, HANDOFF_FILE, async previous => {
-    const prev = previous ? Number(NUMBER.exec(previous)?.[1] ?? 0) : undefined
+    // A number that isn't a safe integer (an edited header) counts as none: the ring must stay 20 slots.
+    const parsed = previous ? Number(NUMBER.exec(previous)?.[1] ?? 0) : undefined
+    const prev = parsed === undefined ? undefined : Number.isSafeInteger(parsed) ? parsed : 0
     if (previous !== undefined && prev !== undefined) {
       // A handoff written before numbering (prev 0) still gets archived, as number 0.
       await io.write(`${HANDOFF_DIR}/${String(prev % HANDOFF_ARCHIVE_MAX).padStart(2, '0')}.md`, previous)
