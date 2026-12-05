@@ -90,3 +90,11 @@ test('a numbered comment inside a fenced block is not a heading', () => {
   assert.equal(sections.get(3), '```sh\n# 5. Run migrations\nnpm run migrate\n```')
   assert.equal(sections.get(5), 'ship it')
 })
+
+test('fences close only on the same character, as long, with nothing after; CRLF reads as LF', () => {
+  const nested = parseHandoff('## 3. Evidence to re-surface\n````md\n```sh\n# 5. Run migrations\n```\n````\n## 5. Next steps\nship it')
+  assert.equal(nested.get(5), 'ship it')
+  const crlf = parseHandoff('## 3. Evidence\r\n```sh\r\nnpm test\r\n```\r\n## 5. Next steps\r\nship it')
+  assert.equal(crlf.get(3), '```sh\nnpm test\n```')
+  assert.equal(crlf.get(5), 'ship it')
+})

@@ -67,13 +67,21 @@ export function parseHandoff(text: string): Map<number, string> {
   const close = () => {
     if (current !== undefined && !sections.has(current)) sections.set(current, lines.join('\n').trim())
   }
+  // Inside a fenced block a `# 5. …` line is a shell comment, not a heading. CommonMark:
+  // a fence closes on the same character, at least as long, with nothing after it.
   let fence: string | undefined
-  for (const line of text.split('\n')) {
-    // Inside a fenced block a `# 5. …` line is a shell comment, not a heading.
-    const marker = /^\s*(```|~~~)/.exec(line)?.[1]
-    if (marker && (fence === undefined || fence === marker)) fence = fence === undefined ? marker : undefined
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    let isFence = false
+    if (fence === undefined && marker) {
+      fence = marker[1]
+      isFence = true
+    } else if (fence !== undefined && marker && marker[1]?.[0] === fence[0] && (marker[1]?.length ?? 0) >= fence.length && !marker[2]?.trim()) {
+      fence = undefined
+      isFence = true
+    }
     // `## 3. Evidence …`, `### 3) …`; the number decides, the words may vary.
-    const heading = fence === undefined && !marker ? /^#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
+    const heading = fence === undefined && !isFence ? /^#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
     if (heading) {
       close()
       current = Number(heading[1])
@@ -85,7 +93,7 @@ export function parseHandoff(text: string): Map<number, string> {
 }
 
 /** Model text made safe to keep: control characters but tab and newline as `?`. */
-const clean = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?')
+const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?')
 
 /** The handoff note for `goal`: all seven sections, then the repository state. */
 export function renderHandoff(goal: GoalRecord, key: string, at: string, git: GitStatus, note: HandoffNote): string {
