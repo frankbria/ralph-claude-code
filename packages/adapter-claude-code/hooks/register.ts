@@ -32,6 +32,7 @@ import {
   type GoalRecord,
   type NativeGoal,
   handoffPrompt,
+  parseHandoff,
   saveHandoff,
   type HandoffNote,
 } from '../vendor/ralph-core/src/index.ts'
@@ -133,7 +134,9 @@ async function gitStatus($: EngineInterface): Promise<GitStatus> {
 async function handoffNote($: EngineInterface, condition: string): Promise<HandoffNote> {
   try {
     const reply = await $.model.fork({ prompt: handoffPrompt(condition) })
-    return reply.isAnswered ? { text: reply.text } : { error: reply.reason }
+    if (!reply.isAnswered) return { error: reply.reason }
+    // A reply with none of the numbered sections carries nothing forward: no better than no reply.
+    return parseHandoff(reply.text).size > 0 ? { text: reply.text } : { error: 'the reply had none of the numbered sections' }
   } catch (err) {
     return { error: String(err) }
   }
@@ -324,7 +327,7 @@ export const register: Register = (on, options) => {
       const now = await usage($)
       if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
       // Only the native goal's own verdict, `[<condition>]: …` (2.1.336); another hook's block stands.
-      if (!result.block.startsWith(`[${goal.condition}]`)) return result
+      if (!result.block.startsWith(`[${goal.condition}]: `)) return result
       if (boundarySkip({ isAborted: false, reason: 'answer' }, await $.agent.list())) return result
       // A build the rotation would refuse at turn.complete: keep the goal's block.
       if (!versionAtLeast((await $.session.version()).base, MIN_CLAUDE_CODE)) return result

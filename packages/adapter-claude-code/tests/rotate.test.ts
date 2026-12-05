@@ -234,3 +234,26 @@ test('an interrupted turn is not resumed: the goal Ralph ended waits for the use
   expect(compactions).toHaveLength(0)
   expect(submitted).toEqual([])
 })
+
+test('a handoff writer that answers without the numbered sections does not rotate either', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+  fork.text = 'We fixed most of the auth tests and should look at refresh next.'
+
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete(turnEnd)
+
+  expect(compactions).toHaveLength(0)
+  expect(events().find(e => e.event === 'rotation-skipped')).toEqual(expect.objectContaining({ reason: 'the handoff writer failed: the reply had none of the numbered sections' }))
+})
+
+test('a block that only looks like the verdict without its `: ` (another hook\'s) is never dropped', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = `[${C}] run the integration suite before stopping`
+  context.tokens = 650_000
+
+  expect((await $.classic.Stop(stopEvent)).block).toBe(`[${C}] run the integration suite before stopping`)
+})
