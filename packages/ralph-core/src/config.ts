@@ -21,13 +21,15 @@ export const DEFAULT_ROTATION: RotationConfig = { rotate: true, atPercent: 60, a
  */
 export const MAX_PERCENT = 95
 
-/** A setting's value as the message shows it; never throws (a BigInt or a cycle can't be JSON). */
+/** A setting's value as the message shows it; never throws (a BigInt or a cycle can't be JSON, a null-prototype object can't be a string). */
 const show = (v: unknown): string => {
-  try {
-    return JSON.stringify(v) ?? String(v)
-  } catch {
-    return String(v)
+  for (const format of [JSON.stringify, String]) {
+    try {
+      const text = format(v)
+      if (text !== undefined) return text
+    } catch {}
   }
+  return 'a value that cannot be shown'
 }
 
 const wholeIn = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max

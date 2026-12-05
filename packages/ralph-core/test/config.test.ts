@@ -68,6 +68,10 @@ test('/ralph status describes the rotation settings', () => {
 
 test('an invalid value that JSON cannot show still gives an error, never a throw', () => {
   assert.deepEqual(rotationConfig({ rotateAtTokens: 600_000n }), { error: 'rotateAtTokens must be a whole number, 0 (off) or more, not 600000' })
+  assert.deepEqual(rotationConfig({ rotateAtTokens: Object.create(null) }), { error: 'rotateAtTokens must be a whole number, 0 (off) or more, not {}' })
+  const bare = Object.create(null)
+  bare.toJSON = () => undefined
+  assert.deepEqual(rotationConfig({ rotateAtTokens: bare }), { error: 'rotateAtTokens must be a whole number, 0 (off) or more, not a value that cannot be shown' })
 })
 
 test('/ralph status shows the rotation settings with no goal too', () => {
