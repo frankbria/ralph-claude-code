@@ -94,7 +94,7 @@ export function parseHandoff(text: string): Map<number, string> {
     const step = fenceStep(fence, line)
     fence = step.fence
     // `## 3. Evidence …`, `### 3) …`; the number decides, the words may vary.
-    const heading = fence === undefined && !step.isFence ? /^#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
+    const heading = fence === undefined && !step.isFence ? /^ {0,3}#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
     if (heading) {
       close()
       current = Number(heading[1])

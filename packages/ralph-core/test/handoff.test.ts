@@ -119,3 +119,7 @@ test('a fence the fork leaves open is closed in its section, so later sections s
 test('a backtick line whose info string holds a backtick is text, not a fence', () => {
   assert.equal(parseHandoff('## 3. Evidence\n```x`y\n## 5. Next steps\nship it').get(5), 'ship it')
 })
+
+test('a heading indented by up to three spaces is still a heading', () => {
+  assert.equal(parseHandoff('## 4. In flight\nx\n   ## 5. Next steps\nship it').get(5), 'ship it')
+})
