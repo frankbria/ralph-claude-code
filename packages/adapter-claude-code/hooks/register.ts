@@ -6,6 +6,10 @@ import type { EngineInterface, Register, TurnCompleteInput } from 'claude-code'
 import {
   appendEvent,
   boundarySkip,
+  guardSkip,
+  NO_PROGRESS_ROTATIONS,
+  progressFingerprint,
+  stalled,
   carryGoalAcrossClear,
   goalFor,
   onGoalCommand,
@@ -60,6 +64,12 @@ let resumeWith: string | undefined
 // to rotate there until a rotation succeeds, so a rotation that keeps failing
 // can't end and resume the run (and pay for a fork) at every goal check.
 const failedRotation = new Set<string>()
+
+// Loop guards (#418): model responses (Stops) since this process's last
+// rotation, per session (absent: none yet, so nothing to wait for), and the
+// sessions already told their goal reached maxRotations.
+const turnsSince = new Map<string, number>()
+const warnedMax = new Set<string>()
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
@@ -145,18 +155,47 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
 // The Context Monitor, at the end of a main-thread turn: once context reaches
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
 // handoff and rotates. Resolves to whether it rotated.
+// Why a due rotation can't run now (unclean boundary, a loop guard), or undefined.
+async function rotationBlocked($: EngineInterface, key: string, goal: GoalRecord, turn: { isAborted: boolean; reason: string }): Promise<string | undefined> {
+  if (!('config' in rotation)) return 'off'
+  const skip = boundarySkip(turn, await $.agent.list()) ?? guardSkip(rotation.config, goal, turnsSince.get(key))
+  if (skip?.startsWith('max-rotations') && !warnedMax.has(key)) {
+    warnedMax.add(key)
+    $.ui.toast(`ralph: this goal reached maxRotations (${rotation.config.maxRotations}): Ralph stops rotating it; Claude Code compacts on its own when the window fills`)
+  }
+  return skip
+}
+
+// The repository's progress (#418): HEAD and a hash of status and diff; undefined when git can't tell.
+async function progressOf($: EngineInterface, git: GitStatus): Promise<string | undefined> {
+  if ('error' in git) return undefined
+  try {
+    const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
+    const [head, diff] = [await run([...GIT, 'rev-parse', 'HEAD']), await run([...GIT, 'diff', 'HEAD', '--', '.', ':(exclude).ralph'])]
+    return head.exitCode === 0 && diff.exitCode === 0 ? progressFingerprint({ head: head.stdout, status: git.output, diff: diff.stdout }) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function monitor($: EngineInterface, key: string, goal: GoalRecord | undefined, now: ContextUsage | undefined, turn: TurnCompleteInput): Promise<boolean> {
   if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return false
   const io = engineIO($)
   const skipped = async (reason: string) => (await appendEvent(io, { event: 'rotation-skipped', key, reason, tokens: now?.tokens }), false)
   try {
-    const skip = boundarySkip(turn, await $.agent.list())
+    const skip = await rotationBlocked($, key, goal, turn)
     if (skip) return await skipped(skip)
     // ADR 0003: refuse to rotate on a build the rotation was not verified on.
     const { version, base } = await $.session.version()
     if (!versionAtLeast(base, MIN_CLAUDE_CODE)) return await skipped(`claude-code ${version} is older than ${MIN_CLAUDE_CODE}`)
     // git status first: the repository as the turn left it.
     const git = await gitStatus($)
+    const progress = await progressOf($, git)
+    if (stalled(goal, progress)) {
+      await pauseGoal(io, key, 'no progress')
+      $.ui.toast(`ralph: paused the goal: ${NO_PROGRESS_ROTATIONS} rotations in a row without a new commit or a changed file. The native /goal keeps running; /ralph resume to rotate again`)
+      return true
+    }
     const note = await handoffNote($, goal.condition)
     const handoff = renderHandoff(goal, key, io.now(), git, note)
     const n = await saveHandoff(io, handoff)
@@ -166,7 +205,7 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
       failedRotation.add(key)
       return await skipped(`the handoff writer failed: ${note.error}`)
     }
-    return await rotate($, key, goal, handoff, now)
+    return await rotate($, key, goal, handoff, now, progress)
   } catch (err) {
     failedRotation.add(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
@@ -178,7 +217,7 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
 // interactive alike), awaited here at turn.complete, the tested call site (M0
 // U7); our session.compact hook answers it with the packet. The handoff is on
 // disk before the compaction starts.
-async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined): Promise<boolean> {
+async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
   const io = engineIO($)
   packet = rotationPacket(handoff, goal.rotations + 1)
   try {
@@ -195,7 +234,8 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
   }
   // The context was compacted: a count that can't be written is logged, the rotation still stands.
   failedRotation.delete(key)
-  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }).catch(err =>
+  turnsSince.set(key, 0)
+  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }, progress).catch(err =>
     appendEvent(io, { event: 'failed', key, during: 'record-rotation', reason: String(err) }).catch(() => undefined),
   )
   return true
@@ -237,6 +277,8 @@ export const register: Register = (on, options) => {
   // An invalid value turns rotation off (the goal is still kept) and says why, rather than failing the load.
   rotation = rotationConfig(options)
   failedRotation.clear()
+  turnsSince.clear()
+  warnedMax.clear()
   on('session.start', async ($, e, next) => {
     if ('error' in rotation) $.ui.toast(`ralph: rotation is off: ${rotation.error}`)
     await $.command.register({
@@ -319,16 +361,17 @@ export const register: Register = (on, options) => {
   // instead: turn.complete rotates, then resumes the run with the verdict.
   on('classic.Stop', async ($, e, next) => {
     const result = await next(e)
-    if (!result.block) return result
     try {
       const key = sessionKey(AGENT, await $.session.id())
-      if (failedRotation.has(key)) return result
+      const turns = turnsSince.get(key)
+      if (turns !== undefined) turnsSince.set(key, turns + 1)
+      if (!result.block || failedRotation.has(key)) return result
       const goal = await goalFor(engineIO($), key)
       const now = await usage($)
       if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
       // Only the native goal's own verdict, `[<condition>]: …` (2.1.336); another hook's block stands.
       if (!result.block.startsWith(`[${goal.condition}]: `)) return result
-      if (boundarySkip({ isAborted: false, reason: 'answer' }, await $.agent.list())) return result
+      if (await rotationBlocked($, key, goal, { isAborted: false, reason: 'answer' })) return result
       // A build the rotation would refuse at turn.complete: keep the goal's block.
       if (!versionAtLeast((await $.session.version()).base, MIN_CLAUDE_CODE)) return result
     } catch {

@@ -26,6 +26,18 @@
       "title": "Rotate at tokens",
       "description": "Rotate once context reaches this many tokens, a whole number; 0 (the default) turns this threshold off. With both thresholds set, the lower one counts.",
       "default": 0
+    },
+    "minTurnsBetweenRotations": {
+      "type": "number",
+      "title": "Minimum turns between rotations",
+      "description": "Model responses there must be since Ralph's last rotation in this session before the next one, a whole number; 0 for no minimum.",
+      "default": 3
+    },
+    "maxRotations": {
+      "type": "number",
+      "title": "Maximum rotations per goal",
+      "description": "Most rotations Ralph makes for one goal, a whole number; 0 for no limit. Past it the goal runs on and Claude Code compacts on its own.",
+      "default": 20
     }
   }
 }

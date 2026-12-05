@@ -91,6 +91,17 @@ Private, not published.
   `versionAtLeast(base, MIN_CLAUDE_CODE)` gates rotation on Claude Code
   2.1.332 or newer; `resumePrompt(verdict)` is the prompt that resumes a
   `/goal` run after a rotation at the goal's check.
+- **Loop guards** (#418; the Classic circuit breaker's job, mapped in
+  [docs/migration-notes.md](../../docs/migration-notes.md)): settings
+  `minTurns` / `maxRotations` (userConfig `minTurnsBetweenRotations`, default
+  3; `maxRotations`, default 20; 0 = none); `guardSkip(config, goal, turns)`
+  → `min-turns (k of n)`, `max-rotations (n)` or undefined;
+  `progressFingerprint({ head, status, diff })` (HEAD + an FNV-1a hash);
+  `recordRotation(…, progress)` keeps it as `progress` and counts unchanged
+  rotations in a row as `stale`; `stalled(goal, fingerprint)` is true at the
+  `NO_PROGRESS_ROTATIONS`-th (2) such rotation; `pauseGoal(io, key, reason)`
+  records `pausedFor` (shown as `paused (no progress)`), `resumeGoal` clears
+  it and the count.
 - **Status** (`statusReport(goal, usage?, rotation?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as

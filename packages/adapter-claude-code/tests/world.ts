@@ -26,6 +26,8 @@ export const git: { exitCode: number; stdout: string; stderr: string; throws?: s
 export const nativeStop: { block?: string } = {}
 /** Prompts the plugin submitted. */
 export const submitted: string[] = []
+/** What `git rev-parse HEAD` and `git diff HEAD` answer; a test moves them to show progress. */
+export const repo = { head: 'c0ffee', diff: '' }
 /** Processes the plugin ran (argv joined). */
 export const processes: string[] = []
 /** Each compaction as the engine ran it: the trigger and the conversation it became. */
@@ -60,6 +62,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   Object.assign(version, { version: '2.1.333 (Claude Code)', base: '2.1.333' })
   Object.assign(fork, { text: '## 2. Done so far\nwork done', reason: undefined, prompts: [] })
   Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
+  Object.assign(repo, { head: 'c0ffee', diff: '' })
   engine.readOnly = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
@@ -125,7 +128,8 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   on('process.run', (_, e) => {
     processes.push(e.argv.join(' '))
     if (git.throws) throw new Error(git.throws)
-    return { value: { exitCode: git.exitCode, stdout: git.stdout, stderr: git.stderr } as never }
+    const stdout = e.argv.includes('rev-parse') ? `${repo.head}\n` : e.argv.includes('diff') ? repo.diff : git.stdout
+    return { value: { exitCode: git.exitCode, stdout, stderr: git.stderr } as never }
   })
   return mock.clock(on)
 }
@@ -157,3 +161,9 @@ export const slash = (command: string, args = ''): CommandRunInput => ({
   origin: { kind: 'composer' },
   presentation: { isFullscreen: false, columns: 80 },
 })
+
+/** One main-thread response ending, as the engine raises it: Stop, then turn.complete. */
+export async function endTurn($: Engine): Promise<void> {
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete(turnEnd)
+}

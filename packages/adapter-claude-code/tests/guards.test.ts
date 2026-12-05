@@ -1,0 +1,121 @@
+import { expect, test, type Engine } from 'claude-code/testing'
+
+import { compactions, context, events, git, goals, ralph, repo, slash, statusLines, toasts, endTurn, nativeStop, stopEvent, turnEnd, world } from './world.ts'
+
+const C = 'all tests in test/auth pass'
+const S1 = 'claude-code:s1'
+
+// One rotation (context past 600K), then `turns` turns under the threshold.
+async function rotateThen($: Engine, turns: number) {
+  context.tokens = 650_000
+  await endTurn($)
+  for (let i = 0; i < turns; i++) {
+    context.tokens = 43_000
+    await endTurn($)
+  }
+}
+
+const skips = () => events().filter(e => e.event === 'rotation-skipped').map(e => (e as { reason?: string }).reason)
+
+test('a rotation waits minTurnsBetweenRotations turns after the last one (default 3)', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 1)
+  repo.head = 'c2'
+
+  context.tokens = 650_000 // due again two turns after the rotation
+  await endTurn($)
+  expect(compactions).toHaveLength(1)
+  expect(skips()).toEqual(['min-turns (2 of 3)'])
+
+  await endTurn($) // the third turn
+  expect(compactions).toHaveLength(2)
+})
+
+test('the first rotation in a session never waits', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await endTurn($)
+
+  expect(compactions).toHaveLength(1)
+})
+
+test('a goal gets at most maxRotations rotations; then Ralph says so once and the goal runs on', { options: { maxRotations: 2, minTurnsBetweenRotations: 0 } }, async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  for (const head of ['c1', 'c2', 'c3', 'c4']) {
+    repo.head = head
+    await rotateThen($, 0)
+  }
+
+  expect(compactions).toHaveLength(2)
+  expect(goals()[S1]).toEqual(expect.objectContaining({ state: 'active', rotations: 2 }))
+  expect(skips()).toEqual(['max-rotations (2)', 'max-rotations (2)'])
+  expect(toasts.filter(t => t.includes('maxRotations'))).toEqual(['ralph: this goal reached maxRotations (2): Ralph stops rotating it; Claude Code compacts on its own when the window fills'])
+})
+
+test('two rotations in a row with no new commit and no changed file pause the goal with a warning', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 3) // rotation 1: the fingerprint to compare with
+  await rotateThen($, 3) // rotation 2: nothing changed (one)
+  expect(compactions).toHaveLength(2)
+
+  context.tokens = 650_000 // rotation 3 would be the second in a row: pause instead
+  await endTurn($)
+
+  expect(compactions).toHaveLength(2)
+  expect(goals()[S1]).toEqual(expect.objectContaining({ state: 'paused', pausedFor: 'no progress', rotations: 2 }))
+  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'paused', reason: 'no progress' }))
+  expect(toasts.at(-1)).toBe('ralph: paused the goal: 2 rotations in a row without a new commit or a changed file. The native /goal keeps running; /ralph resume to rotate again')
+  expect(statusLines.at(-1)).toBe('goal paused (no progress) · ctx 650K/1M · rotation 2')
+  expect((await $.command.run(ralph('status'))).text).toMatch(/^goal paused \(no progress\)\n/)
+
+  // Resume starts the count over: the next due turn rotates.
+  expect((await $.command.run(ralph('resume'))).text).toContain('resumed')
+  await endTurn($)
+  expect(compactions).toHaveLength(3)
+})
+
+test('a commit, or an edit, between rotations is progress', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 3)
+  repo.head = 'c2' // a commit
+  await rotateThen($, 3)
+  await rotateThen($, 3) // unchanged once: still rotates
+  repo.diff = 'diff --git a/x b/x\n+1' // an edit
+  await rotateThen($, 3)
+
+  expect(compactions).toHaveLength(4)
+  expect(goals()[S1]?.state).toBe('active')
+})
+
+test('without git (not a repository) the no-progress guard never pauses', async ($, on) => {
+  world(on, {}, $)
+  git.exitCode = 128
+  git.stderr = 'fatal: not a git repository'
+  await $.command.run(slash('goal', C))
+  for (let i = 0; i < 4; i++) await rotateThen($, 3)
+
+  expect(compactions).toHaveLength(4)
+  expect(goals()[S1]?.state).toBe('active')
+})
+
+test('in a /goal run, the goal check keeps blocking until minTurnsBetweenRotations responses passed', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = `[${C}]: not met yet`
+  context.tokens = 650_000
+  expect((await $.classic.Stop(stopEvent)).block).toBe(undefined) // the first rotation never waits
+  await $.turn.complete(turnEnd)
+  repo.head = 'c2'
+
+  context.tokens = 650_000
+  const blocks = []
+  for (let i = 0; i < 3; i++) blocks.push((await $.classic.Stop(stopEvent)).block)
+
+  expect(blocks).toEqual([`[${C}]: not met yet`, `[${C}]: not met yet`, undefined])
+})

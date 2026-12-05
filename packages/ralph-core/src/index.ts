@@ -1,6 +1,7 @@
 export * from './config.ts'
 export * from './control.ts'
 export * from './goals.ts'
+export * from './guards.ts'
 export * from './handoff.ts'
 export * from './monitor.ts'
 export * from './keeper.ts'

@@ -33,9 +33,17 @@ async function changeGoal(
   return goal
 }
 
-/** Pauses an active goal. Resolves to the goal afterwards (unchanged unless it was active). */
-export async function pauseGoal(io: IO, key: string): Promise<GoalRecord | undefined> {
-  return changeGoal(io, key, goal => (goal.state === 'active' ? { goal: { ...goal, state: 'paused', updatedAt: io.now() }, event: 'paused' } : undefined))
+/**
+ * Pauses an active goal; `reason` says why Ralph paused it itself (`no
+ * progress`), shown with the state. Resolves to the goal afterwards
+ * (unchanged unless it was active).
+ */
+export async function pauseGoal(io: IO, key: string, reason?: string): Promise<GoalRecord | undefined> {
+  return changeGoal(io, key, goal =>
+    goal.state === 'active'
+      ? { goal: { ...goal, state: 'paused', ...(reason ? { pausedFor: reason } : {}), updatedAt: io.now() }, event: 'paused', ...(reason ? { extra: { reason } } : {}) }
+      : undefined,
+  )
 }
 
 /**
@@ -44,8 +52,9 @@ export async function pauseGoal(io: IO, key: string): Promise<GoalRecord | undef
  * also for an active goal, so a refused re-arm can be retried.
  */
 export async function resumeGoal(io: IO, key: string): Promise<{ goal: GoalRecord | undefined; rearm: boolean }> {
-  const goal = await changeGoal(io, key, goal =>
-    goal.state === 'paused' ? { goal: { ...goal, state: 'active', updatedAt: io.now() }, event: 'resumed' } : undefined,
+  // A fresh start: the no-progress count begins again.
+  const goal = await changeGoal(io, key, ({ pausedFor: _, ...goal }) =>
+    goal.state === 'paused' ? { goal: { ...goal, state: 'active', stale: 0, updatedAt: io.now() }, event: 'resumed' } : undefined,
   )
   return { goal, rearm: goal?.state === 'active' && goal.needsRearm === true }
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { compactions, context, engine, events, fork, goals, nativeStop, ralph, ran, slash, statusLines, stopEvent, submitted, toasts, turnEnd, version, world } from './world.ts'
+import { compactions, context, engine, events, fork, goals, nativeStop, ralph, ran, slash, statusLines, stopEvent, submitted, toasts, turnEnd, version, world, repo } from './world.ts'
 
 const C = 'all tests in test/auth pass'
 const DEAD_END = '- mocking the clock: the suite uses real time (abandoned)'
@@ -13,13 +13,17 @@ test('a long goal runs past three rotations: each compacts with the packet, the 
   // One /goal run, as the engine raises it: a goal check (Stop) per response, turn.complete only when Ralph ends the turn.
   nativeStop.block = `[${C}]: not met yet`
   for (let i = 1; i <= 4; i++) {
+    repo.head = `c${i}` // a commit each time: progress (#418)
     context.tokens = 650_000 // grew past 600K again
     expect((await $.classic.Stop(stopEvent)).block).toBe(undefined) // Ralph ends the turn at the check
     await $.turn.complete(turnEnd)
     expect(context.tokens).toBe(undefined) // compacted; unknown until the next request
     expect(submitted).toHaveLength(i) // and the run goes on with the verdict
-    context.tokens = 43_000 // the first reading after a compaction (M0 U7: ~43K)
-    expect((await $.classic.Stop(stopEvent)).block).toBe(`[${C}]: not met yet`) // under the threshold: the goal keeps blocking
+    for (let t = 0; t < 3; t++) {
+      context.tokens = 43_000 // the first reading after a compaction (M0 U7: ~43K)
+      // Under the threshold the goal keeps blocking; minTurnsBetweenRotations (3) pass.
+      expect((await $.classic.Stop(stopEvent)).block).toBe(`[${C}]: not met yet`)
+    }
     expect(compactions).toHaveLength(i)
     expect(goals()['claude-code:s1']).toEqual(expect.objectContaining({ state: 'active', rotations: i }))
   }

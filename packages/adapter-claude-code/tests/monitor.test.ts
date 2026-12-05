@@ -30,7 +30,8 @@ test('at a clean boundary over the threshold the handoff is written and records 
 
   await $.turn.complete(turnEnd)
 
-  expect(processes).toEqual(['git -c core.fsmonitor=false status --porcelain=v1 --branch'])
+  // Then the progress fingerprint's two (#418).
+  expect(processes).toEqual(['git -c core.fsmonitor=false status --porcelain=v1 --branch', 'git -c core.fsmonitor=false rev-parse HEAD', "git -c core.fsmonitor=false diff HEAD -- . :(exclude).ralph"])
   expect(handoff()).toContain(`## 1. Goal\n\n    ${C}`)
   expect(handoff()).toContain('## Repository state\n\n`git status --porcelain=v1 --branch`:\n\n    ## main...origin/main [ahead 1]\n     M src/auth.ts\n    ?? notes.md\n')
   expect(events().find(e => e.event === 'handoff')).toEqual(expect.objectContaining({ event: 'handoff', key: 'claude-code:s1', tokens: 640_000 }))
@@ -143,7 +144,7 @@ test('a fork that cannot answer still writes all seven sections and logs why', a
   expect(events().find(e => e.event === 'handoff')).toEqual(expect.objectContaining({ event: 'handoff', writer: 'api-error' }))
 })
 
-test('the earlier handoff is archived under .ralph/handoffs/', async ($, on) => {
+test('the earlier handoff is archived under .ralph/handoffs/', { options: { minTurnsBetweenRotations: 0 } }, async ($, on) => {
   await overThreshold($, on)
 
   await $.turn.complete(turnEnd)
