@@ -94,10 +94,13 @@ async function refreshStatus($: EngineInterface, key: string, goal?: GoalRecord)
   $.ui.status(statusLine(goal ?? (await goalFor(engineIO($), key)), await usage($)))
 }
 
+// Read-only git, with the repository's own fsmonitor hook off: Ralph runs git unasked, at a turn's end.
+const GIT = ['git', '-c', 'core.fsmonitor=false']
+
 // `git status` at the boundary, for the handoff: read-only, the one process Ralph runs (vision §8).
 async function gitStatus($: EngineInterface): Promise<GitStatus> {
   try {
-    const r = await $.process.run(['git', 'status', '--porcelain=v1', '--branch'], { timeoutMs: 10_000 })
+    const r = await $.process.run([...GIT, 'status', '--porcelain=v1', '--branch'], { timeoutMs: 10_000 })
     return r.exitCode === 0 ? { output: r.stdout } : { error: r.stderr.trim().split('\n')[0] || `exit code ${r.exitCode}` }
   } catch (err) {
     return { error: String(err) }

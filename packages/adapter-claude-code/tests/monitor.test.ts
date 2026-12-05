@@ -29,7 +29,7 @@ test('at a clean boundary over the threshold the handoff is written and records 
 
   await $.turn.complete(turnEnd)
 
-  expect(processes).toEqual(['git status --porcelain=v1 --branch'])
+  expect(processes).toEqual(['git -c core.fsmonitor=false status --porcelain=v1 --branch'])
   expect(handoff()).toContain(`## Goal\n\n    ${C}`)
   expect(handoff()).toContain('## Repository state\n\n`git status --porcelain=v1 --branch`:\n\n    ## main...origin/main [ahead 1]\n     M src/auth.ts\n    ?? notes.md\n')
   expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'handoff', key: 'claude-code:s1', tokens: 640_000 }))

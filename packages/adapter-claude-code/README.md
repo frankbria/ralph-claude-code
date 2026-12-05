@@ -51,7 +51,7 @@ line when the session has no goal. Redrawn on `/goal`, `/ralph`, `/clear`,
 
 It reads and writes files only under `.ralph/` through `$.fs` (writes are
 compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls,
-runs one process, read-only `git status` for the handoff, and never approves a tool call (vision §8).
+runs one process, read-only `git status` for the handoff (with `-c core.fsmonitor=false`, so a repository's fsmonitor hook does not run), and never approves a tool call (vision §8).
 
 ## Known limits
 
