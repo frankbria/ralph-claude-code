@@ -16,6 +16,12 @@ export interface GoalRecord extends GoalState {
    * a re-arm (timer, or `/ralph resume`) claims this flag and succeeds.
    */
   needsRearm?: boolean
+  /** The repository's progress fingerprint at the last rotation (`progressFingerprint`). */
+  progress?: string
+  /** Rotations in a row that found the fingerprint unchanged. */
+  stale?: number
+  /** Why Ralph paused the goal itself (`no progress`); absent for `/ralph pause`. */
+  pausedFor?: string
 }
 
 export interface GoalFile {

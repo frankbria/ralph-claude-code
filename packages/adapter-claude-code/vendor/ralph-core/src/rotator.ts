@@ -41,13 +41,20 @@ export function resumePrompt(verdict: string): string {
   return `Continue toward the /goal. Its last check said: ${verdict}`
 }
 
-/** Counts a rotation on the goal (still the goal with that condition) and logs it. Resolves to the goal afterwards. */
-export async function recordRotation(io: IO, key: string, condition: string, extra: Record<string, unknown> = {}): Promise<GoalRecord | undefined> {
+/**
+ * Counts a rotation on the goal (still the goal with that condition) and logs
+ * it, keeping the repository's `progress` fingerprint and how many rotations
+ * in a row found it unchanged (an unknown one counts as changed). Resolves to
+ * the goal afterwards.
+ */
+export async function recordRotation(io: IO, key: string, condition: string, extra: Record<string, unknown> = {}, progress?: string): Promise<GoalRecord | undefined> {
   let goal: GoalRecord | undefined
   await updateGoals(io, file => {
     goal = file.goals[key]
     if (!goal || goal.condition !== condition) return false
-    goal = { ...goal, rotations: goal.rotations + 1, updatedAt: io.now() }
+    const stale = progress !== undefined && progress === goal.progress ? (goal.stale ?? 0) + 1 : 0
+    const { progress: _, ...rest } = goal
+    goal = { ...rest, rotations: goal.rotations + 1, stale, ...(progress === undefined ? {} : { progress }), updatedAt: io.now() }
     file.goals[key] = goal
     return true
   })

@@ -6,6 +6,10 @@ import type { EngineInterface, Register, TurnCompleteInput } from 'claude-code'
 import {
   appendEvent,
   boundarySkip,
+  guardSkip,
+  NO_PROGRESS_ROTATIONS,
+  progressFingerprint,
+  stalled,
   carryGoalAcrossClear,
   goalFor,
   onGoalCommand,
@@ -60,6 +64,12 @@ let resumeWith: string | undefined
 // to rotate there until a rotation succeeds, so a rotation that keeps failing
 // can't end and resume the run (and pay for a fork) at every goal check.
 const failedRotation = new Set<string>()
+
+// Loop guards (#418): model responses (Stops) since this process's last
+// rotation, per session (absent: none yet, so nothing to wait for), and the
+// sessions already told their goal reached maxRotations.
+const turnsSince = new Map<string, number>()
+const warnedMax = new Set<string>()
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
@@ -145,18 +155,110 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
 // The Context Monitor, at the end of a main-thread turn: once context reaches
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
 // handoff and rotates. Resolves to whether it rotated.
+// Why a due rotation can't run now (unclean boundary, a loop guard), or undefined.
+function forgetGuards(key: string): void {
+  turnsSince.delete(key)
+  warnedMax.delete(key)
+  failedRotation.delete(key)
+}
+
+async function rotationBlocked($: EngineInterface, key: string, goal: GoalRecord, turn: { isAborted: boolean; reason: string }): Promise<string | undefined> {
+  if (!('config' in rotation)) return 'off'
+  const skip = boundarySkip(turn, await $.agent.list()) ?? guardSkip(rotation.config, goal, turnsSince.get(key))
+  if (skip?.startsWith('max-rotations') && !warnedMax.has(key)) {
+    warnedMax.add(key)
+    $.ui.toast(`ralph: this goal reached maxRotations (${rotation.config.maxRotations}): Ralph stops rotating it; Claude Code compacts on its own when the window fills`)
+  }
+  return skip
+}
+
+// Paths whose working-tree content `git status --porcelain=v1 -z` says differs
+// from the index, or is untracked; a deleted file has none. A name with a
+// newline, or starting with a quote (which --stdin-paths unquotes), can't go
+// through it: its status line still counts.
+function worktreePaths(z: string): string[] {
+  const entries = z.split('\0')
+  const paths: string[] = []
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] ?? ''
+    if (entry.length < 4) continue
+    const [x, y, path] = [entry[0], entry[1], entry.slice(3)]
+    if (x === 'R' || x === 'C') i++ // the next entry is the original name
+    if ((x === '?' || (y !== ' ' && y !== 'D')) && !path.includes('\n') && !path.startsWith('"')) paths.push(path)
+  }
+  return paths
+}
+
+// shortcut: past this many changed files a failed batch hash leaves the guard off for that rotation rather than run a git per file.
+const MAX_ONE_BY_ONE = 100
+
+// Each path's content as git would store it, read with no filter, from the
+// repository's root (porcelain paths are relative to it, not to the session's
+// folder); undefined when git can't tell.
+async function contentHashes(run: (argv: string[], init?: { stdin?: string; cwd?: string }) => Promise<{ exitCode: number; stdout: string }>, paths: string[]): Promise<string | undefined> {
+  const top = await run([...GIT, 'rev-parse', '--show-toplevel'])
+  if (top.exitCode !== 0) return undefined
+  const root = top.stdout.replace(/\n$/, '') // a folder name may end in a space
+  const hash = (list: string[]) => run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], { stdin: `${list.join('\n')}\n`, cwd: root })
+  const all = await hash(paths)
+  if (all.exitCode === 0) return all.stdout
+  // A broken symlink or a submodule's folder fails the batch: hash file by file; a dangling symlink is left out (its status line still counts).
+  if (paths.length > MAX_ONE_BY_ONE) return undefined
+  const one = await Promise.all(
+    paths.map(async p => {
+      const r = await hash([p])
+      if (r.exitCode === 0) return `${p}\0${r.stdout}`
+      // A submodule's folder: its checked-out commit is its content; with edits of its own, Ralph can't tell (unknown).
+      const sub = await run([...GIT, '-C', `${root}/${p}`, 'rev-parse', '--verify', '--quiet', 'HEAD'])
+      if (sub.exitCode !== 0) return `${p}\0-\n`
+      const dirty = await run([...GIT, '-C', `${root}/${p}`, 'status', '--porcelain=v1', '-z', '--untracked-files=all'])
+      return dirty.exitCode === 0 && dirty.stdout === '' ? `${p}\0${sub.stdout}` : undefined
+    }),
+  )
+  return one.includes(undefined) ? undefined : one.join('')
+}
+
+// The repository's progress (#418): HEAD, the staged blobs, and every changed
+// or untracked file's content as git would store it; undefined when git can't
+// tell. No working-tree diff: Ralph's git calls run no external diff, textconv
+// or clean filter the repository configures (hash-object --no-filters).
+async function progressOf($: EngineInterface, git: GitStatus): Promise<string | undefined> {
+  if ('error' in git) return undefined
+  try {
+    const run = (argv: string[], init: { stdin?: string; cwd?: string } = {}) => $.process.run(argv, { timeoutMs: 10_000, ...init })
+    const head = await run([...GIT, 'rev-parse', '--verify', '--quiet', 'HEAD'])
+    const staged = await run([...GIT, 'diff', '--cached', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--', ':/', ':(top,exclude,glob)**/.ralph/**'])
+    const changed = await run([...GIT, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ':/', ':(top,exclude,glob)**/.ralph/**'])
+    if (staged.exitCode !== 0 || changed.exitCode !== 0) return undefined
+    const paths = worktreePaths(changed.stdout)
+    const hashes = paths.length > 0 ? await contentHashes(run, paths) : ''
+    if (hashes === undefined) return undefined
+    // No first commit yet (unborn HEAD) still has a state to compare.
+    const at = head.exitCode === 0 ? head.stdout : '(no commit)'
+    return progressFingerprint({ head: at, status: git.output, diff: `${staged.stdout}\0${paths.join('\0')}\0${hashes}` })
+  } catch {
+    return undefined
+  }
+}
+
 async function monitor($: EngineInterface, key: string, goal: GoalRecord | undefined, now: ContextUsage | undefined, turn: TurnCompleteInput): Promise<boolean> {
   if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return false
   const io = engineIO($)
   const skipped = async (reason: string) => (await appendEvent(io, { event: 'rotation-skipped', key, reason, tokens: now?.tokens }), false)
   try {
-    const skip = boundarySkip(turn, await $.agent.list())
+    const skip = await rotationBlocked($, key, goal, turn)
     if (skip) return await skipped(skip)
     // ADR 0003: refuse to rotate on a build the rotation was not verified on.
     const { version, base } = await $.session.version()
     if (!versionAtLeast(base, MIN_CLAUDE_CODE)) return await skipped(`claude-code ${version} is older than ${MIN_CLAUDE_CODE}`)
     // git status first: the repository as the turn left it.
     const git = await gitStatus($)
+    const progress = await progressOf($, git)
+    if (stalled(goal, progress)) {
+      await pauseGoal(io, key, 'no progress')
+      $.ui.toast(`ralph: paused the goal: ${NO_PROGRESS_ROTATIONS} rotations in a row without a new commit or a changed file. The native /goal keeps running; /ralph resume to rotate again`)
+      return true
+    }
     const note = await handoffNote($, goal.condition)
     const handoff = renderHandoff(goal, key, io.now(), git, note)
     const n = await saveHandoff(io, handoff)
@@ -166,7 +268,7 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
       failedRotation.add(key)
       return await skipped(`the handoff writer failed: ${note.error}`)
     }
-    return await rotate($, key, goal, handoff, now)
+    return await rotate($, key, goal, handoff, now, progress)
   } catch (err) {
     failedRotation.add(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
@@ -178,7 +280,7 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
 // interactive alike), awaited here at turn.complete, the tested call site (M0
 // U7); our session.compact hook answers it with the packet. The handoff is on
 // disk before the compaction starts.
-async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined): Promise<boolean> {
+async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
   const io = engineIO($)
   packet = rotationPacket(handoff, goal.rotations + 1)
   try {
@@ -195,7 +297,8 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
   }
   // The context was compacted: a count that can't be written is logged, the rotation still stands.
   failedRotation.delete(key)
-  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }).catch(err =>
+  turnsSince.set(key, 0)
+  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }, progress).catch(err =>
     appendEvent(io, { event: 'failed', key, during: 'record-rotation', reason: String(err) }).catch(() => undefined),
   )
   return true
@@ -237,6 +340,8 @@ export const register: Register = (on, options) => {
   // An invalid value turns rotation off (the goal is still kept) and says why, rather than failing the load.
   rotation = rotationConfig(options)
   failedRotation.clear()
+  turnsSince.clear()
+  warnedMax.clear()
   on('session.start', async ($, e, next) => {
     if ('error' in rotation) $.ui.toast(`ralph: rotation is off: ${rotation.error}`)
     await $.command.register({
@@ -258,7 +363,14 @@ export const register: Register = (on, options) => {
     try {
       const sessionId = await $.session.id()
       key = sessionKey(AGENT, sessionId)
-      await onGoalCommand(io, key, sessionId, e.args)
+      const before = await goalFor(io, key)
+      // A new goal (or a clear) starts the loop guards over; bare /goal, or the same goal again, changes nothing.
+      // Read back from the record, so a goal saved before a later step failed still resets them.
+      const reset = async () => {
+        const after = await goalFor(io, key as string)
+        if (after?.condition !== before?.condition || after?.state !== before?.state) forgetGuards(key as string)
+      }
+      await onGoalCommand(io, key, sessionId, e.args).finally(() => reset().catch(() => undefined))
       await refreshStatus($, key)
     } catch (err) {
       $.ui.toast(`ralph: could not record the goal: ${String(err)}`)
@@ -280,6 +392,8 @@ export const register: Register = (on, options) => {
       })().catch(() => undefined)
       await pendingClear
     }
+    // The session is over: its in-memory guard state goes with it.
+    forgetGuards(sessionKey(AGENT, e.sessionId))
     return next(e)
   })
 
@@ -319,16 +433,21 @@ export const register: Register = (on, options) => {
   // instead: turn.complete rotates, then resumes the run with the verdict.
   on('classic.Stop', async ($, e, next) => {
     const result = await next(e)
-    if (!result.block) return result
     try {
       const key = sessionKey(AGENT, await $.session.id())
-      if (failedRotation.has(key)) return result
+      const turns = turnsSince.get(key)
+      if (turns !== undefined) turnsSince.set(key, turns + 1)
+      if (!result.block || failedRotation.has(key)) return result
       const goal = await goalFor(engineIO($), key)
       const now = await usage($)
       if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
       // Only the native goal's own verdict, `[<condition>]: …` (2.1.336); another hook's block stands.
       if (!result.block.startsWith(`[${goal.condition}]: `)) return result
-      if (boundarySkip({ isAborted: false, reason: 'answer' }, await $.agent.list())) return result
+      const skip = await rotationBlocked($, key, goal, { isAborted: false, reason: 'answer' })
+      if (skip) {
+        await appendEvent(engineIO($), { event: 'rotation-skipped', key, reason: skip, tokens: now?.tokens })
+        return result
+      }
       // A build the rotation would refuse at turn.complete: keep the goal's block.
       if (!versionAtLeast((await $.session.version()).base, MIN_CLAUDE_CODE)) return result
     } catch {

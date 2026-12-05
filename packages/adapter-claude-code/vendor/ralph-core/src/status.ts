@@ -24,13 +24,16 @@ export function formatTokens(n: number): string {
 const context = (usage: ContextUsage | undefined): string | undefined =>
   usage?.window === undefined ? undefined : `${usage.tokens === undefined ? '?' : formatTokens(usage.tokens)}/${formatTokens(usage.window)}`
 
+/** The state as shown: `paused (no progress)` when Ralph paused the goal itself. */
+const stateText = (goal: GoalRecord): string => display(goal.state === 'paused' && goal.pausedFor ? `paused (${goal.pausedFor})` : goal.state)
+
 /** The `/ralph status` report for one session's goal; `rotation` describes the rotation settings (rotationSummary). */
 export function statusReport(goal: GoalRecord | undefined, usage?: ContextUsage, rotation?: string): string {
   // The rotation settings are shown with no goal too: an invalid one should be seen before a goal starts.
   if (!goal) return ['no goal recorded for this session', ...(rotation ? [`rotation: ${display(rotation)}`] : [])].join('\n')
   const ctx = context(usage)
   return [
-    `goal ${display(goal.state)}`,
+    `goal ${stateText(goal)}`,
     `condition: ${display(goal.condition)}`,
     ...(ctx ? [`context: ${ctx} tokens`] : []),
     `rotations: ${goal.rotations}`,
@@ -43,5 +46,5 @@ export function statusLine(goal: GoalRecord | undefined, usage: ContextUsage | u
   if (!goal) return undefined
   const ctx = context(usage)
   // The engine shows it as `ralph: …`, prefixed with the plugin name.
-  return [`goal ${display(goal.state)}`, ...(ctx ? [`ctx ${ctx}`] : []), `rotation ${goal.rotations}`].join(' · ')
+  return [`goal ${stateText(goal)}`, ...(ctx ? [`ctx ${ctx}`] : []), `rotation ${goal.rotations}`].join(' · ')
 }

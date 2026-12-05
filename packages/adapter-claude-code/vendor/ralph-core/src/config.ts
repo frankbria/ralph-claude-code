@@ -10,10 +10,14 @@ export interface RotationConfig {
   atPercent: number
   /** Rotate once context reaches this many tokens (0: off). */
   atTokens: number
+  /** Main-thread turns there must be since this process's last rotation (0: none). */
+  minTurns: number
+  /** Most rotations one goal gets (0: no limit). */
+  maxRotations: number
 }
 
 /** The defaults, as plugin.json's userConfig declares them. */
-export const DEFAULT_ROTATION: RotationConfig = { rotate: true, atPercent: 60, atTokens: 0 }
+export const DEFAULT_ROTATION: RotationConfig = { rotate: true, atPercent: 60, atTokens: 0, minTurns: 3, maxRotations: 20 }
 
 /**
  * Most a percent threshold may be: Claude Code's own auto-compaction fired at
@@ -39,12 +43,20 @@ const wholeIn = (v: unknown, min: number, max: number): v is number => typeof v 
  * its default), or an error naming what is wrong. Never throws.
  */
 export function rotationConfig(options: Readonly<Record<string, unknown>>): { config: RotationConfig } | { error: string } {
-  const { rotate = DEFAULT_ROTATION.rotate, rotateAtPercent = DEFAULT_ROTATION.atPercent, rotateAtTokens = DEFAULT_ROTATION.atTokens } = options
+  const {
+    rotate = DEFAULT_ROTATION.rotate,
+    rotateAtPercent = DEFAULT_ROTATION.atPercent,
+    rotateAtTokens = DEFAULT_ROTATION.atTokens,
+    minTurnsBetweenRotations = DEFAULT_ROTATION.minTurns,
+    maxRotations = DEFAULT_ROTATION.maxRotations,
+  } = options
   if (typeof rotate !== 'boolean') return { error: `rotate must be true or false, not ${show(rotate)}` }
   if (!wholeIn(rotateAtPercent, 0, MAX_PERCENT)) return { error: `rotateAtPercent must be a whole number from 0 (off) to ${MAX_PERCENT}, not ${show(rotateAtPercent)}` }
   if (!wholeIn(rotateAtTokens, 0, Number.MAX_SAFE_INTEGER)) return { error: `rotateAtTokens must be a whole number, 0 (off) or more, not ${show(rotateAtTokens)}` }
+  if (!wholeIn(minTurnsBetweenRotations, 0, Number.MAX_SAFE_INTEGER)) return { error: `minTurnsBetweenRotations must be a whole number, 0 (no minimum) or more, not ${show(minTurnsBetweenRotations)}` }
+  if (!wholeIn(maxRotations, 0, Number.MAX_SAFE_INTEGER)) return { error: `maxRotations must be a whole number, 0 (no limit) or more, not ${show(maxRotations)}` }
   if (rotate && rotateAtPercent === 0 && rotateAtTokens === 0) return { error: 'rotateAtPercent and rotateAtTokens are both 0: set one, or set rotate to false' }
-  return { config: { rotate, atPercent: rotateAtPercent, atTokens: rotateAtTokens } }
+  return { config: { rotate, atPercent: rotateAtPercent, atTokens: rotateAtTokens, minTurns: minTurnsBetweenRotations, maxRotations } }
 }
 
 /** The token count a rotation is due at in this window: the lower of the two thresholds; undefined when none applies. */

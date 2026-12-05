@@ -5,13 +5,13 @@ import { DEFAULT_ROTATION, rotationConfig, rotationDue, rotationSummary, rotatio
 
 test('no options: the defaults (rotate at 60% of the window)', () => {
   assert.deepEqual(rotationConfig({}), { config: DEFAULT_ROTATION })
-  assert.deepEqual(DEFAULT_ROTATION, { rotate: true, atPercent: 60, atTokens: 0 })
+  assert.deepEqual(DEFAULT_ROTATION, { rotate: true, atPercent: 60, atTokens: 0, minTurns: 3, maxRotations: 20 })
 })
 
 test('valid thresholds are taken as given', () => {
-  assert.deepEqual(rotationConfig({ rotateAtPercent: 0, rotateAtTokens: 600_000 }), { config: { rotate: true, atPercent: 0, atTokens: 600_000 } })
-  assert.deepEqual(rotationConfig({ rotate: false, rotateAtPercent: 0, rotateAtTokens: 0 }), { config: { rotate: false, atPercent: 0, atTokens: 0 } })
-  assert.deepEqual(rotationConfig({ rotateAtPercent: 95 }), { config: { rotate: true, atPercent: 95, atTokens: 0 } })
+  assert.deepEqual(rotationConfig({ rotateAtPercent: 0, rotateAtTokens: 600_000 }), { config: { rotate: true, atPercent: 0, atTokens: 600_000, minTurns: 3, maxRotations: 20 } })
+  assert.deepEqual(rotationConfig({ rotate: false, rotateAtPercent: 0, rotateAtTokens: 0 }), { config: { rotate: false, atPercent: 0, atTokens: 0, minTurns: 3, maxRotations: 20 } })
+  assert.deepEqual(rotationConfig({ rotateAtPercent: 95 }), { config: { rotate: true, atPercent: 95, atTokens: 0, minTurns: 3, maxRotations: 20 } })
 })
 
 test('invalid values are rejected with a message naming the field', () => {
