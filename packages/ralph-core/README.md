@@ -71,10 +71,17 @@ Private, not published.
   turn end is not a place to rotate (`aborted`, `turn-<reason>` for any
   reason but `answer`, `subagents-running (<n>)` while an agent is
   `pending`/`running`/`waiting`), or undefined.
-- **Handoff** (`renderHandoff(goal, key, at, git)`, `gitStatusSection`,
-  `writeHandoff`, `HANDOFF_FILE` = `.ralph/handoff.md`): the goal and the
-  repository state (`git status` output, or why it failed) as indented
-  blocks, so no file name can break the markdown.
+- **Handoff** (vision §4.3): `handoffPrompt(condition)` asks a fork for
+  sections 2–7 under fixed headings; `parseHandoff` reads them back by number;
+  `renderHandoff(goal, key, at, git, note)` writes all seven
+  (`HANDOFF_SECTIONS`; 1. Goal is the record's condition, verbatim), a reason
+  in any section the fork left out or could not write, then the repository
+  state (`gitStatusSection`: `git status` output, or why it failed). Goal and
+  git output are indented blocks, so no file name can break the markdown;
+  control characters in model text become `?`. `saveHandoff(io, text)` writes
+  `HANDOFF_FILE` (`.ralph/handoff.md`, first line `<!-- ralph-handoff n -->`)
+  by compare-and-swap after moving the previous one to
+  `HANDOFF_DIR/<n mod 20>.md` (`HANDOFF_ARCHIVE_MAX` = 20; the slot is written by compare-and-swap and never replaced by an older handoff), and resolves to `n`.
 - **Status** (`statusReport(goal, usage?, rotation?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as
@@ -102,8 +109,8 @@ Private, not published.
   `readEvents`, `CLEAR_WORDS`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
   `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`, `DEFAULT_ROTATION`,
-  `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`, `boundarySkip`, `HANDOFF_FILE`, `renderHandoff`,
-  `gitStatusSection`, `writeHandoff`.
+  `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`, `boundarySkip`, `HANDOFF_FILE`, `HANDOFF_DIR`, `HANDOFF_ARCHIVE_MAX`,
+  `HANDOFF_SECTIONS`, `handoffPrompt`, `parseHandoff`, `renderHandoff`, `gitStatusSection`, `saveHandoff`.
 
 ## Tests
 

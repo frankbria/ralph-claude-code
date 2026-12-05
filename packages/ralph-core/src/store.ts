@@ -1,6 +1,6 @@
 import type { IO } from '../../context-packet/src/index.ts'
 
-const MAX_TRIES = 20
+export const MAX_TRIES = 20
 
 /**
  * Rewrites `path` from its current text with compare-and-swap, reading again
