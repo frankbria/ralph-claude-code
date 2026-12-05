@@ -21,6 +21,15 @@ export const DEFAULT_ROTATION: RotationConfig = { rotate: true, atPercent: 60, a
  */
 export const MAX_PERCENT = 95
 
+/** A setting's value as the message shows it; never throws (a BigInt or a cycle can't be JSON). */
+const show = (v: unknown): string => {
+  try {
+    return JSON.stringify(v) ?? String(v)
+  } catch {
+    return String(v)
+  }
+}
+
 const wholeIn = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
 
 /**
@@ -29,9 +38,9 @@ const wholeIn = (v: unknown, min: number, max: number): v is number => typeof v 
  */
 export function rotationConfig(options: Readonly<Record<string, unknown>>): { config: RotationConfig } | { error: string } {
   const { rotate = DEFAULT_ROTATION.rotate, rotateAtPercent = DEFAULT_ROTATION.atPercent, rotateAtTokens = DEFAULT_ROTATION.atTokens } = options
-  if (typeof rotate !== 'boolean') return { error: `rotate must be true or false, not ${JSON.stringify(rotate)}` }
-  if (!wholeIn(rotateAtPercent, 0, MAX_PERCENT)) return { error: `rotateAtPercent must be a whole number from 0 (off) to ${MAX_PERCENT}, not ${JSON.stringify(rotateAtPercent)}` }
-  if (!wholeIn(rotateAtTokens, 0, Number.MAX_SAFE_INTEGER)) return { error: `rotateAtTokens must be a whole number, 0 (off) or more, not ${JSON.stringify(rotateAtTokens)}` }
+  if (typeof rotate !== 'boolean') return { error: `rotate must be true or false, not ${show(rotate)}` }
+  if (!wholeIn(rotateAtPercent, 0, MAX_PERCENT)) return { error: `rotateAtPercent must be a whole number from 0 (off) to ${MAX_PERCENT}, not ${show(rotateAtPercent)}` }
+  if (!wholeIn(rotateAtTokens, 0, Number.MAX_SAFE_INTEGER)) return { error: `rotateAtTokens must be a whole number, 0 (off) or more, not ${show(rotateAtTokens)}` }
   if (rotate && rotateAtPercent === 0 && rotateAtTokens === 0) return { error: 'rotateAtPercent and rotateAtTokens are both 0: set one, or set rotate to false' }
   return { config: { rotate, atPercent: rotateAtPercent, atTokens: rotateAtTokens } }
 }

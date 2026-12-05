@@ -65,3 +65,11 @@ test('/ralph status describes the rotation settings', () => {
   const goal = { sessionId: 's1', condition: 'c', state: 'active' as const, createdAt: '', updatedAt: '', rotations: 0 }
   assert.equal(statusReport(goal, undefined, 'at 600K: 60% of the window'), 'goal active\ncondition: c\nrotations: 0\nrotation: at 600K: 60% of the window')
 })
+
+test('an invalid value that JSON cannot show still gives an error, never a throw', () => {
+  assert.deepEqual(rotationConfig({ rotateAtTokens: 600_000n }), { error: 'rotateAtTokens must be a whole number, 0 (off) or more, not 600000' })
+})
+
+test('/ralph status shows the rotation settings with no goal too', () => {
+  assert.equal(statusReport(undefined, undefined, 'off (invalid setting: x)'), 'no goal recorded for this session\nrotation: off (invalid setting: x)')
+})

@@ -26,7 +26,8 @@ const context = (usage: ContextUsage | undefined): string | undefined =>
 
 /** The `/ralph status` report for one session's goal; `rotation` describes the rotation settings (rotationSummary). */
 export function statusReport(goal: GoalRecord | undefined, usage?: ContextUsage, rotation?: string): string {
-  if (!goal) return 'no goal recorded for this session'
+  // The rotation settings are shown with no goal too: an invalid one should be seen before a goal starts.
+  if (!goal) return ['no goal recorded for this session', ...(rotation ? [`rotation: ${display(rotation)}`] : [])].join('\n')
   const ctx = context(usage)
   return [
     `goal ${display(goal.state)}`,

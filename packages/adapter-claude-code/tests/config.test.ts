@@ -43,3 +43,9 @@ test('both thresholds at 0 with rotation on is rejected', { options: { rotateAtP
 
   expect(toasts.at(-1)).toContain('rotateAtPercent and rotateAtTokens are both 0')
 })
+
+test('an invalid setting shows in /ralph status before any goal starts', { options: { rotateAtPercent: 99 } }, async ($, on) => {
+  world(on)
+
+  expect((await $.command.run(ralph('status'))).text).toBe('no goal recorded for this session\nrotation: off (invalid setting: rotateAtPercent must be a whole number from 0 (off) to 95, not 99)')
+})
