@@ -84,3 +84,9 @@ test('a header number past the safe integers counts as none: archived as 00, the
   assert.equal(await saveHandoff(io, 'new\n'), 1)
   assert.match(text('.ralph/handoffs/00.md') ?? '', /old/)
 })
+
+test('a numbered comment inside a fenced block is not a heading', () => {
+  const sections = parseHandoff('## 3. Evidence to re-surface\n```sh\n# 5. Run migrations\nnpm run migrate\n```\n## 5. Next steps\nship it')
+  assert.equal(sections.get(3), '```sh\n# 5. Run migrations\nnpm run migrate\n```')
+  assert.equal(sections.get(5), 'ship it')
+})

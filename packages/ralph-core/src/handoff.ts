@@ -67,9 +67,13 @@ export function parseHandoff(text: string): Map<number, string> {
   const close = () => {
     if (current !== undefined && !sections.has(current)) sections.set(current, lines.join('\n').trim())
   }
+  let fence: string | undefined
   for (const line of text.split('\n')) {
+    // Inside a fenced block a `# 5. …` line is a shell comment, not a heading.
+    const marker = /^\s*(```|~~~)/.exec(line)?.[1]
+    if (marker && (fence === undefined || fence === marker)) fence = fence === undefined ? marker : undefined
     // `## 3. Evidence …`, `### 3) …`; the number decides, the words may vary.
-    const heading = /^#{1,4}\s*([2-7])\s*[.)]/.exec(line)
+    const heading = fence === undefined && !marker ? /^#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
     if (heading) {
       close()
       current = Number(heading[1])
