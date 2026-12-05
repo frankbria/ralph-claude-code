@@ -81,7 +81,7 @@ Private, not published.
   control characters in model text become `?`. `saveHandoff(io, text)` writes
   `HANDOFF_FILE` (`.ralph/handoff.md`, first line `<!-- ralph-handoff n -->`)
   by compare-and-swap after moving the previous one to
-  `HANDOFF_DIR/<n mod 20>.md` (`HANDOFF_ARCHIVE_MAX` = 20), and resolves to `n`.
+  `HANDOFF_DIR/<n mod 20>.md` (`HANDOFF_ARCHIVE_MAX` = 20; the slot is written by compare-and-swap and never replaced by an older handoff), and resolves to `n`.
 - **Status** (`statusReport(goal, usage?, rotation?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as

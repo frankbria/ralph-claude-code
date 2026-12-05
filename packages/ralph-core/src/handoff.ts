@@ -5,7 +5,7 @@
 import type { IO } from '../../context-packet/src/index.ts'
 import type { GoalRecord } from './goals.ts'
 import { display } from './status.ts'
-import { updateFile } from './store.ts'
+import { MAX_TRIES, updateFile } from './store.ts'
 
 export const HANDOFF_FILE = '.ralph/handoff.md'
 /** Earlier handoffs go to `.ralph/handoffs/<n mod HANDOFF_ARCHIVE_MAX>.md`, a ring: the newest 20 are kept. */
@@ -65,7 +65,7 @@ export function parseHandoff(text: string): Map<number, string> {
   let current: number | undefined
   let lines: string[] = []
   const close = () => {
-    if (current !== undefined && !sections.has(current)) sections.set(current, lines.join('\n').trim())
+    if (current !== undefined && !sections.has(current)) sections.set(current, lines.join('\n').replace(/^(\s*\n)+/, '').trimEnd()) // blank lines only: an indented code block keeps its first line's indent
   }
   // Inside a fenced block a `# 5. …` line is a shell comment, not a heading. CommonMark:
   // a fence closes on the same character, at least as long, with nothing after it.
@@ -110,6 +110,21 @@ export function renderHandoff(goal: GoalRecord, key: string, at: string, git: Gi
 const NUMBER = /^<!-- ralph-handoff (\d+) -->\n/
 
 /**
+ * Puts handoff `number` in its ring slot, by compare-and-swap, unless the slot
+ * already holds a newer one: a writer that read an old handoff and stalled
+ * never replaces what others archived since.
+ */
+async function archive(io: IO, path: string, text: string, number: number): Promise<void> {
+  for (let i = 0; i < MAX_TRIES; i++) {
+    const slot = await io.read(path)
+    const held = slot ? Number(NUMBER.exec(slot.text)?.[1] ?? 0) : -1
+    if (Number.isSafeInteger(held) && held > number) return
+    if (await io.write(path, text, { ifVersion: slot?.version ?? 0 })) return
+  }
+  throw new Error(`${path} kept changing over ${MAX_TRIES} attempts; gave up`)
+}
+
+/**
  * Writes the handoff to HANDOFF_FILE, first moving the one there to the
  * archive ring (HANDOFF_DIR, HANDOFF_ARCHIVE_MAX files). Each handoff carries
  * its number in a first-line comment. Resolves to the new handoff's number.
@@ -122,7 +137,7 @@ export async function saveHandoff(io: IO, text: string): Promise<number> {
     const prev = parsed === undefined ? undefined : Number.isSafeInteger(parsed) ? parsed : 0
     if (previous !== undefined && prev !== undefined) {
       // A handoff written before numbering (prev 0) still gets archived, as number 0.
-      await io.write(`${HANDOFF_DIR}/${String(prev % HANDOFF_ARCHIVE_MAX).padStart(2, '0')}.md`, previous)
+      await archive(io, `${HANDOFF_DIR}/${String(prev % HANDOFF_ARCHIVE_MAX).padStart(2, '0')}.md`, previous, prev)
     }
     n = (prev ?? 0) + 1
     return `<!-- ralph-handoff ${n} -->\n${text}`

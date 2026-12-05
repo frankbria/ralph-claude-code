@@ -98,3 +98,14 @@ test('fences close only on the same character, as long, with nothing after; CRLF
   assert.equal(crlf.get(3), '```sh\nnpm test\n```')
   assert.equal(crlf.get(5), 'ship it')
 })
+
+test('a section keeps the indent of its first line (an indented code block stays one)', () => {
+  assert.equal(parseHandoff('## 3. Evidence to re-surface\n\n    npm test\n    npm run lint\n\n## 4. In flight\nx').get(3), '    npm test\n    npm run lint')
+})
+
+test('a stale writer never replaces a newer handoff in its archive slot', async () => {
+  // Slot 01 already holds handoff 21; a writer still holding handoff 1 archives it there.
+  const { io, text } = memoryIO({ [HANDOFF_FILE]: '<!-- ralph-handoff 1 -->\nold\n', '.ralph/handoffs/01.md': '<!-- ralph-handoff 21 -->\nnewer\n' })
+  await saveHandoff(io, 'next\n')
+  assert.match(text('.ralph/handoffs/01.md') ?? '', /ralph-handoff 21/)
+})
