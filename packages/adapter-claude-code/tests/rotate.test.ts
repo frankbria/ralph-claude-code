@@ -164,3 +164,28 @@ test('a rotation that fails after the turn was ended still resumes the goal', as
   expect(submitted).toHaveLength(1)
   expect(events().some(e => e.event === 'failed' && e.during === 'rotate')).toBe(true)
 })
+
+test('after a failed rotation, later goal checks keep blocking: no end-and-resume at every check', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+  engine.refuse = 'compact'
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete(turnEnd)
+
+  context.tokens = 650_000
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+  expect(submitted).toHaveLength(1)
+})
+
+test('on a Claude Code older than 2.1.332 the goal check keeps blocking', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+  Object.assign(version, { version: '2.1.300 (Claude Code)', base: '2.1.300' })
+
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+})

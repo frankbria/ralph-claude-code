@@ -55,6 +55,11 @@ let packet: string | undefined
 // its check to rotate there; turn.complete hands it back as the next prompt.
 let resumeWith: string | undefined
 
+// Sessions whose last rotation attempt failed: Ralph stops ending /goal turns
+// to rotate there until a rotation succeeds, so a rotation that keeps failing
+// can't end and resume the run (and pay for a fork) at every goal check.
+const failedRotation = new Set<string>()
+
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
 
@@ -155,6 +160,7 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
     return await rotate($, key, goal, handoff, now)
   } catch (err) {
+    failedRotation.add(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
     return false
   }
@@ -171,15 +177,20 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
     await $.command.run({ command: 'compact' })
     // Still set: no compaction reached our hook (skipped, or another plugin answered it).
     if (packet !== undefined) throw new Error('the compaction did not reach Ralph (skipped or answered elsewhere)')
-    await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens })
-    return true
   } catch (err) {
+    failedRotation.add(key)
     $.ui.toast(`ralph: could not rotate the context: ${String(err)}`)
     await appendEvent(io, { event: 'failed', key, during: 'rotate', reason: String(err) }).catch(() => undefined)
     return false
   } finally {
     packet = undefined
   }
+  // The context was compacted: a count that can't be written is logged, the rotation still stands.
+  failedRotation.delete(key)
+  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }).catch(err =>
+    appendEvent(io, { event: 'failed', key, during: 'record-rotation', reason: String(err) }).catch(() => undefined),
+  )
+  return true
 }
 
 async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
@@ -217,6 +228,7 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
 export const register: Register = (on, options) => {
   // An invalid value turns rotation off (the goal is still kept) and says why, rather than failing the load.
   rotation = rotationConfig(options)
+  failedRotation.clear()
   on('session.start', async ($, e, next) => {
     if ('error' in rotation) $.ui.toast(`ralph: rotation is off: ${rotation.error}`)
     await $.command.register({
@@ -301,10 +313,14 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if (!result.block) return result
     try {
-      const goal = await goalFor(engineIO($), sessionKey(AGENT, await $.session.id()))
+      const key = sessionKey(AGENT, await $.session.id())
+      if (failedRotation.has(key)) return result
+      const goal = await goalFor(engineIO($), key)
       const now = await usage($)
       if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
       if (boundarySkip({ isAborted: false, reason: 'answer' }, await $.agent.list())) return result
+      // A build the rotation would refuse at turn.complete: keep the goal's block.
+      if (!versionAtLeast((await $.session.version()).base, MIN_CLAUDE_CODE)) return result
     } catch {
       return result
     }
