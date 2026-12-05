@@ -174,7 +174,8 @@ async function rotationBlocked($: EngineInterface, key: string, goal: GoalRecord
 
 // Paths whose working-tree content `git status --porcelain=v1 -z` says differs
 // from the index, or is untracked; a deleted file has none. A name with a
-// newline can't go through --stdin-paths: its status line still counts.
+// newline, or starting with a quote (which --stdin-paths unquotes), can't go
+// through it: its status line still counts.
 function worktreePaths(z: string): string[] {
   const entries = z.split('\0')
   const paths: string[] = []
@@ -183,7 +184,7 @@ function worktreePaths(z: string): string[] {
     if (entry.length < 4) continue
     const [x, y, path] = [entry[0], entry[1], entry.slice(3)]
     if (x === 'R' || x === 'C') i++ // the next entry is the original name
-    if ((x === '?' || (y !== ' ' && y !== 'D')) && !path.includes('\n')) paths.push(path)
+    if ((x === '?' || (y !== ' ' && y !== 'D')) && !path.includes('\n') && !path.startsWith('"')) paths.push(path)
   }
   return paths
 }
@@ -197,7 +198,8 @@ const MAX_ONE_BY_ONE = 100
 async function contentHashes(run: (argv: string[], init?: { stdin?: string; cwd?: string }) => Promise<{ exitCode: number; stdout: string }>, paths: string[]): Promise<string | undefined> {
   const top = await run([...GIT, 'rev-parse', '--show-toplevel'])
   if (top.exitCode !== 0) return undefined
-  const hash = (list: string[]) => run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], { stdin: `${list.join('\n')}\n`, cwd: top.stdout.trim() })
+  const root = top.stdout.replace(/\n$/, '') // a folder name may end in a space
+  const hash = (list: string[]) => run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], { stdin: `${list.join('\n')}\n`, cwd: root })
   const all = await hash(paths)
   if (all.exitCode === 0) return all.stdout
   // A broken symlink or a submodule's folder fails the batch: hash file by file; a dangling symlink is left out (its status line still counts).
@@ -206,12 +208,14 @@ async function contentHashes(run: (argv: string[], init?: { stdin?: string; cwd?
     paths.map(async p => {
       const r = await hash([p])
       if (r.exitCode === 0) return `${p}\0${r.stdout}`
-      // A submodule's folder: its checked-out commit is its content.
-      const sub = await run([...GIT, '-C', `${top.stdout.trim()}/${p}`, 'rev-parse', '--verify', '--quiet', 'HEAD'])
-      return `${p}\0${sub.exitCode === 0 ? sub.stdout : '-\n'}`
+      // A submodule's folder: its checked-out commit is its content; with edits of its own, Ralph can't tell (unknown).
+      const sub = await run([...GIT, '-C', `${root}/${p}`, 'rev-parse', '--verify', '--quiet', 'HEAD'])
+      if (sub.exitCode !== 0) return `${p}\0-\n`
+      const dirty = await run([...GIT, '-C', `${root}/${p}`, 'status', '--porcelain=v1', '-z', '--untracked-files=all'])
+      return dirty.exitCode === 0 && dirty.stdout === '' ? `${p}\0${sub.stdout}` : undefined
     }),
   )
-  return one.join('')
+  return one.includes(undefined) ? undefined : one.join('')
 }
 
 // The repository's progress (#418): HEAD, the staged blobs, and every changed

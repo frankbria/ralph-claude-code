@@ -261,3 +261,13 @@ test('a new goal resets the guards even when its event cannot be logged', async 
 
   expect(compactions).toHaveLength(2)
 })
+
+test('a submodule with edits of its own leaves the fingerprint unknown: never a pause', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  repo.modified = { vendor: 'SUB:aaa:dirty' }
+  for (let i = 0; i < 4; i++) await rotateThen($, 3)
+
+  expect(compactions).toHaveLength(4)
+  expect(goals()[S1]?.state).toBe('active')
+})

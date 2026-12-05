@@ -136,7 +136,9 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     // `git -C <root>/<sub> rev-parse HEAD` on a submodule (content `SUB:<commit>`): its commit.
     if (e.argv.includes('-C')) {
       const sub = content[(e.argv[e.argv.indexOf('-C') + 1] ?? '').replace(/^\/r\//, '')]
-      return { value: { exitCode: sub?.startsWith('SUB:') ? 0 : 1, stdout: sub?.startsWith('SUB:') ? `${sub.slice(4)}\n` : '', stderr: '' } as never }
+      // `SUB:<commit>:dirty`: the submodule has edits of its own.
+      if (e.argv.includes('status')) return { value: { exitCode: 0, stdout: sub?.endsWith(':dirty') ? ' M f\0' : '', stderr: '' } as never }
+      return { value: { exitCode: sub?.startsWith('SUB:') ? 0 : 1, stdout: sub?.startsWith('SUB:') ? `${sub.slice(4).replace(/:dirty$/, '')}\n` : '', stderr: '' } as never }
     }
     const stdout = e.argv.includes('--show-toplevel')
       ? '/r\n'
