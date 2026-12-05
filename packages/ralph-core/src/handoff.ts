@@ -97,7 +97,7 @@ export function parseHandoff(text: string, notFences: ReadonlySet<number> = new 
     if (fence === undefined && step.fence !== undefined) opener = i
     fence = step.fence
     // `## 3. Evidence …`, `### 3) …`; the number decides, the words may vary.
-    const heading = fence === undefined && !step.isFence ? /^ {0,3}#{1,4}\s*([2-7])\s*[.)]/.exec(line) : null
+    const heading = fence === undefined && !step.isFence ? /^ {0,3}#{1,4}\s*([2-7])\s*[.)](?!\d)/.exec(line) : null
     if (heading) {
       close()
       current = Number(heading[1])
