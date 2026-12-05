@@ -24,6 +24,8 @@ export const agents: { id: string; status: string }[] = []
 export const git: { exitCode: number; stdout: string; stderr: string; throws?: string } = { exitCode: 0, stdout: '', stderr: '' }
 /** Processes the plugin ran (argv joined). */
 export const processes: string[] = []
+/** What `$.model.fork` answers (`reason`: it can't), and the prompts it was given. */
+export const fork: { text: string; reason?: string; prompts: string[] } = { text: '', prompts: [] }
 
 // The engine hands fs hooks absolute paths; tests name files from the repo root.
 const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : path)
@@ -40,6 +42,7 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   engine.refuse = undefined
   agents.length = 0
   processes.length = 0
+  Object.assign(fork, { text: '## 2. Done so far\nwork done', reason: undefined, prompts: [] })
   Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
   engine.readOnly = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
@@ -85,6 +88,11 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   on('session.usage', () => ({ value: { startedAt: 0, context: { ...context }, rateLimits: [] } }))
   on('turn.complete', () => ({ text: '' }))
   on('agent.list', () => ({ value: agents.map(a => ({ ...a, description: '', type: 'general-purpose', kind: 'local_agent' })) }))
+  on('model.fork', (_, e) => {
+    fork.prompts.push(e.prompt)
+    const usage = { input_tokens: 1, output_tokens: 1 }
+    return { value: fork.reason ? { isAnswered: false, reason: fork.reason } : { isAnswered: true, text: fork.text, usage } }
+  })
   on('process.run', (_, e) => {
     processes.push(e.argv.join(' '))
     if (git.throws) throw new Error(git.throws)

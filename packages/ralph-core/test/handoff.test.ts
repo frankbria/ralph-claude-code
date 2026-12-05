@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { HANDOFF_ARCHIVE_MAX, HANDOFF_FILE, HANDOFF_SECTIONS, handoffPrompt, parseHandoff, renderHandoff, saveHandoff } from '../src/index.ts'
+import { memoryIO } from './memory-io.ts'
+
+const goal = { sessionId: 's1', condition: 'tests pass\n# not a heading', state: 'active' as const, createdAt: '', updatedAt: '', rotations: 2 }
+const FORK = `## 2. Done so far
+- src/auth.ts fixed; 12 of 14 auth tests pass
+
+## 3. Evidence to re-surface
+npm test -- test/auth
+
+### 4) In flight
+token refresh: the clock skew hypothesis
+
+## 5. Next steps
+1. fix refresh
+
+## 6. Dead ends
+- mocking the clock: the suite uses real time (abandoned)
+
+## 7. Pointers
+src/auth.ts`
+
+test('the prompt names the goal and the six headings the fork writes', () => {
+  const prompt = handoffPrompt('tests pass')
+  assert.match(prompt, /The goal \(verbatim\): tests pass/)
+  for (const [i, title] of HANDOFF_SECTIONS.entries()) if (i > 0) assert.match(prompt, new RegExp(`## ${i + 1}\\. ${title}`))
+})
+
+test('sections are read by number, whatever the heading level or words', () => {
+  const sections = parseHandoff(`preamble\n${FORK}`)
+  assert.deepEqual([...sections.keys()], [2, 3, 4, 5, 6, 7])
+  assert.equal(sections.get(4), 'token refresh: the clock skew hypothesis')
+  assert.equal(parseHandoff('## 1. Goal\nmine\n## 9. x').size, 0)
+})
+
+test('the handoff has all seven sections: the goal verbatim from Ralph, the rest from the fork, then git status', () => {
+  const text = renderHandoff(goal, 'claude-code:s1', 'T', { output: '## main\n' }, { text: FORK })
+  const headings = text.split('\n').filter(l => l.startsWith('## '))
+  assert.deepEqual(headings, [...HANDOFF_SECTIONS.map((t, i) => `## ${i + 1}. ${t}`), '## Repository state'])
+  assert.match(text, /^# Ralph handoff\n\nSession claude-code:s1, T, before rotation 3\.\n\n## 1\. Goal\n\n    tests pass\n    # not a heading\n/)
+  assert.match(text, /## 6\. Dead ends\n\n- mocking the clock: the suite uses real time \(abandoned\)\n/)
+  assert.match(text, /## Repository state\n\n`git status --porcelain=v1 --branch`:\n\n    ## main\n$/)
+})
+
+test('a section the fork left out, or a failed fork, still leaves all seven headings', () => {
+  const partial = renderHandoff(goal, 'k', 'T', { output: '' }, { text: '## 2. Done so far\nx\n## 3. Evidence to re-surface\n' })
+  assert.match(partial, /## 3\. Evidence to re-surface\n\n\(not written: the handoff writer left this section out\)/)
+  assert.match(partial, /## 7\. Pointers\n\n\(not written: the handoff writer left this section out\)/)
+  const failed = renderHandoff(goal, 'k', 'T', { error: 'fatal: not a git repository' }, { error: 'nothing-to-fork' })
+  assert.equal(failed.split('\n').filter(l => /^## \d\. /.test(l)).length, 7)
+  assert.match(failed, /## 2\. Done so far\n\n\(not written: the handoff writer failed: nothing-to-fork\)/)
+})
+
+test('control characters in the fork text become ?, newlines stay', () => {
+  const text = renderHandoff(goal, 'k', 'T', { output: '' }, { text: '## 2. Done so far\na\u001b[2Jb\nc‮d' })
+  assert.match(text, /## 2\. Done so far\n\na\?\[2Jb\nc\?d\n/)
+})
+
+test('each new handoff archives the one before it, numbered, in a ring of 20', async () => {
+  const { io, text } = memoryIO()
+  assert.equal(await saveHandoff(io, 'first\n'), 1)
+  assert.equal(text(HANDOFF_FILE), '<!-- ralph-handoff 1 -->\nfirst\n')
+  assert.equal(await saveHandoff(io, 'second\n'), 2)
+  assert.equal(text('.ralph/handoffs/01.md'), '<!-- ralph-handoff 1 -->\nfirst\n')
+  for (let i = 3; i <= HANDOFF_ARCHIVE_MAX + 3; i++) await saveHandoff(io, `h${i}\n`)
+  // Handoff 23 is current; 22 back to 3 fill the 20 slots, 1 and 2 were overwritten.
+  assert.equal(text(HANDOFF_FILE), '<!-- ralph-handoff 23 -->\nh23\n')
+  assert.equal(text('.ralph/handoffs/02.md'), '<!-- ralph-handoff 22 -->\nh22\n')
+  assert.equal(text('.ralph/handoffs/03.md'), '<!-- ralph-handoff 3 -->\nh3\n')
+  assert.equal(text('.ralph/handoffs/20.md'), undefined)
+})
+
+test('a handoff from before numbering is archived as 00', async () => {
+  const { io, text } = memoryIO({ [HANDOFF_FILE]: 'old\n' })
+  assert.equal(await saveHandoff(io, 'new\n'), 1)
+  assert.equal(text('.ralph/handoffs/00.md'), 'old\n')
+})

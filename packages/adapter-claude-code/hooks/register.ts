@@ -26,7 +26,9 @@ import {
   type GitStatus,
   type GoalRecord,
   type NativeGoal,
-  writeHandoff,
+  handoffPrompt,
+  saveHandoff,
+  type HandoffNote,
 } from '../vendor/ralph-core/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
 
@@ -107,6 +109,18 @@ async function gitStatus($: EngineInterface): Promise<GitStatus> {
   }
 }
 
+// The Handoff Writer: the session's own model writes sections 2–7 in a fork,
+// right at turn.complete while the prompt cache is warm (M0 U6: ~$0.09 and
+// ~18 s at 213K). A fork that can't answer leaves the reason in each section.
+async function handoffNote($: EngineInterface, condition: string): Promise<HandoffNote> {
+  try {
+    const reply = await $.model.fork({ prompt: handoffPrompt(condition) })
+    return reply.isAnswered ? { text: reply.text } : { error: reply.reason }
+  } catch (err) {
+    return { error: String(err) }
+  }
+}
+
 // The Context Monitor, at the end of a main-thread turn: once context reaches
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
 // handoff. The rotation itself follows the handoff (M2, #417).
@@ -116,8 +130,11 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
   try {
     const skip = boundarySkip(turn, await $.agent.list())
     if (skip) return await appendEvent(io, { event: 'rotation-skipped', key, reason: skip, tokens: now?.tokens })
-    await writeHandoff(io, renderHandoff(goal, key, io.now(), await gitStatus($)))
-    await appendEvent(io, { event: 'handoff', key, tokens: now?.tokens })
+    // git status first: the repository as the turn left it.
+    const git = await gitStatus($)
+    const note = await handoffNote($, goal.condition)
+    const n = await saveHandoff(io, renderHandoff(goal, key, io.now(), git, note))
+    await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
   } catch (err) {
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
   }
