@@ -13,8 +13,8 @@ node packages/cli/src/main.ts status [repo]   # Node >= 22.18 (runs the .ts dire
   (`<key>  <state>  rotations <n>  <condition>`), or `ralph: no goals
   recorded`. Exit 0; an unknown command exits 2 with usage.
 - `nodeIO(root)` (`src/node-io.ts`): the `IO` contract over `node:fs`, read
-  only. Its version is a hash of the content; it reads through one handle
-  (a regular file of at most 4 MiB; a FIFO or device is refused without
-  hanging). `write` always throws: Node has no compare-and-swap on a file, so
+  only. Its version is a hash of the content; it reads a regular file of
+  at most 4 MiB and refuses anything else before opening it (opening a
+  device can act on it), then checks the handle it opened is that same file. `write` always throws: Node has no compare-and-swap on a file, so
   the first command that writes `.ralph/` needs temp-file + rename under a
   lock (#442).

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import type { IO } from '../../context-packet/src/index.ts'
@@ -19,18 +19,24 @@ const MAX_READ = 4 * 2 ** 20
 export function nodeIO(root: string): IO {
   return {
     async read(path) {
-      let file
+      const full = resolve(root, path)
+      const refuse = () => new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
+      // Check before opening: opening a device can act on it (a watchdog arms on open).
+      let before
       try {
-        // One handle for the check and the read, so a swap in between can't get past the check.
-        // O_NONBLOCK: opening a FIFO (`.ralph/` can be committed) must not hang.
-        file = await open(resolve(root, path), constants.O_RDONLY | constants.O_NONBLOCK)
+        before = await stat(full)
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
         throw err
       }
+      if (!before.isFile()) throw refuse()
+      // O_NONBLOCK: a FIFO swapped in after the check must not hang the open.
+      const file = await open(full, constants.O_RDONLY | constants.O_NONBLOCK)
       try {
+        // The file opened must be the one checked; a swap in between is refused.
+        const opened = await file.stat()
+        if (!opened.isFile() || opened.ino !== before.ino || opened.dev !== before.dev) throw refuse()
         // Read one byte past the cap rather than trust the size: the file can grow after the stat.
-        if (!(await file.stat()).isFile()) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
         const buffer = Buffer.alloc(MAX_READ + 1)
         // A read may return fewer bytes than asked: go on until end of file or one byte past the cap.
         let size = 0
@@ -39,7 +45,7 @@ export function nodeIO(root: string): IO {
           if (bytesRead === 0) break
           size += bytesRead
         }
-        if (size > MAX_READ) throw new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
+        if (size > MAX_READ) throw refuse()
         const text = buffer.toString('utf8', 0, size)
         return { text, version: versionOf(text) }
       } finally {
