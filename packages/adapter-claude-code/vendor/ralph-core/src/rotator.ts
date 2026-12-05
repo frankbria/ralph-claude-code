@@ -1,0 +1,47 @@
+// The Rotator (ADR 0003, H1): compaction is the rotation. The conversation is
+// replaced by Ralph's packet (the handoff and how to go on from it); the
+// session and its native /goal stay (M0 U7, U9).
+import type { IO } from '../../context-packet/src/index.ts'
+import { updateGoals, type GoalRecord } from './goals.ts'
+import { appendEvent } from './store.ts'
+
+/** The oldest Claude Code the rotation was verified on (ADR 0003). */
+export const MIN_CLAUDE_CODE = '2.1.332'
+
+/** Whether release `base` (`2.1.336`, `2.1.280-dev`) is `min` or newer; an unreadable one is not. */
+export function versionAtLeast(base: string | undefined, min: string): boolean {
+  const parse = (v: string) => /^(\d+)\.(\d+)\.(\d+)/.exec(v)?.slice(1).map(Number)
+  const [have, need] = [parse(base ?? ''), parse(min)]
+  if (!have || !need) return false
+  for (let i = 0; i < 3; i++) if (have[i] !== need[i]) return (have[i] as number) > (need[i] as number)
+  return true
+}
+
+/**
+ * What the compacted conversation becomes: the handoff, led by what to do
+ * first. The goal's evaluator judges only the transcript, so the evidence of
+ * progress must be shown again (vision §3).
+ */
+export function rotationPacket(handoff: string, rotation: number): string {
+  return [
+    `Ralph rotated this session's context (rotation ${rotation}) to keep it small: the conversation so far was replaced by the handoff note below. The /goal is still active; keep working toward it.`,
+    '',
+    'First, rerun the commands under "3. Evidence to re-surface" and show their output, so the goal\'s evaluator sees the current progress. Then continue from "4. In flight" and "5. Next steps". Do not retry anything under "6. Dead ends".',
+    '',
+    handoff,
+  ].join('\n')
+}
+
+/** Counts a rotation on the goal (still the goal with that condition) and logs it. Resolves to the goal afterwards. */
+export async function recordRotation(io: IO, key: string, condition: string, extra: Record<string, unknown> = {}): Promise<GoalRecord | undefined> {
+  let goal: GoalRecord | undefined
+  await updateGoals(io, file => {
+    goal = file.goals[key]
+    if (!goal || goal.condition !== condition) return false
+    goal = { ...goal, rotations: goal.rotations + 1, updatedAt: io.now() }
+    file.goals[key] = goal
+    return true
+  })
+  if (goal?.condition === condition) await appendEvent(io, { event: 'rotated', key, condition, rotation: goal.rotations, ...extra }).catch(() => undefined)
+  return goal
+}

@@ -11,6 +11,10 @@ import {
   onGoalCommand,
   claimRearm,
   pauseGoal,
+  MIN_CLAUDE_CODE,
+  recordRotation,
+  rotationPacket,
+  versionAtLeast,
   renderHandoff,
   releaseRearm,
   resumeGoal,
@@ -41,6 +45,10 @@ const USAGE = 'usage: /ralph status | pause | resume'
 // /clear (U4). One slot: a reload in between, or a second clear before the
 // start, loses that re-arm (never re-arms the wrong goal).
 let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | undefined
+
+// The packet Ralph's own compaction answers with, set only while Ralph runs
+// /compact (ADR 0003: recognised by this flag, never by the trigger).
+let packet: string | undefined
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
@@ -123,20 +131,49 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
 
 // The Context Monitor, at the end of a main-thread turn: once context reaches
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
-// handoff. The rotation itself follows the handoff (M2, #417).
-async function monitor($: EngineInterface, key: string, goal: GoalRecord | undefined, now: ContextUsage | undefined, turn: TurnCompleteInput) {
-  if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return
+// handoff and rotates. Resolves to whether it rotated.
+async function monitor($: EngineInterface, key: string, goal: GoalRecord | undefined, now: ContextUsage | undefined, turn: TurnCompleteInput): Promise<boolean> {
+  if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return false
   const io = engineIO($)
+  const skipped = async (reason: string) => (await appendEvent(io, { event: 'rotation-skipped', key, reason, tokens: now?.tokens }), false)
   try {
     const skip = boundarySkip(turn, await $.agent.list())
-    if (skip) return await appendEvent(io, { event: 'rotation-skipped', key, reason: skip, tokens: now?.tokens })
+    if (skip) return await skipped(skip)
+    // ADR 0003: refuse to rotate on a build the rotation was not verified on.
+    const { version, base } = await $.session.version()
+    if (!versionAtLeast(base, MIN_CLAUDE_CODE)) return await skipped(`claude-code ${version} is older than ${MIN_CLAUDE_CODE}`)
     // git status first: the repository as the turn left it.
     const git = await gitStatus($)
     const note = await handoffNote($, goal.condition)
-    const n = await saveHandoff(io, renderHandoff(goal, key, io.now(), git, note))
+    const handoff = renderHandoff(goal, key, io.now(), git, note)
+    const n = await saveHandoff(io, handoff)
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
+    return await rotate($, key, goal, handoff, now)
   } catch (err) {
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
+    return false
+  }
+}
+
+// The Rotator (ADR 0003, H1): /compact through $.command.run (headless and
+// interactive alike), awaited here at turn.complete, the tested call site (M0
+// U7); our session.compact hook answers it with the packet. The handoff is on
+// disk before the compaction starts.
+async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined): Promise<boolean> {
+  const io = engineIO($)
+  packet = rotationPacket(handoff, goal.rotations + 1)
+  try {
+    await $.command.run({ command: 'compact' })
+    // Still set: no compaction reached our hook (skipped, or another plugin answered it).
+    if (packet !== undefined) throw new Error('the compaction did not reach Ralph (skipped or answered elsewhere)')
+    await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens })
+    return true
+  } catch (err) {
+    $.ui.toast(`ralph: could not rotate the context: ${String(err)}`)
+    await appendEvent(io, { event: 'failed', key, during: 'rotate', reason: String(err) }).catch(() => undefined)
+    return false
+  } finally {
+    packet = undefined
   }
 }
 
@@ -260,10 +297,20 @@ export const register: Register = (on, options) => {
         const key = sessionKey(AGENT, await $.session.id())
         const goal = await settledGoal($, key, TRANSCRIPT_CHUNK)
         await refreshStatus($, key, goal)
-        await monitor($, key, goal, await usage($), e)
+        if (await monitor($, key, goal, await usage($), e)) await refreshStatus($, key)
       })().catch(() => undefined)
     }
     return result
+  })
+
+  // Ralph's own compaction (the packet is set): the conversation becomes the
+  // packet. An auto compaction that lands first, or a subagent's, keeps core's
+  // summary and leaves the packet for ours (ADR 0003).
+  on('session.compact', async ($, e, next) => {
+    if (packet === undefined || e.agentId !== undefined || e.trigger === 'auto' || e.trigger === 'precompute') return next(e)
+    const text = packet
+    packet = undefined
+    return { messages: [{ role: 'user', text, toolUses: [] }] }
   })
 
   on('command.run', { command: 'ralph' }, async ($, e) => {

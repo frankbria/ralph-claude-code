@@ -1,7 +1,7 @@
 // The engine beneath the plugin in harness tests: an in-memory file system
 // (with $.fs's version contract) and fixed session facts.
 import type { CommandRunInput, On } from 'claude-code'
-import { mock, type MockClock } from 'claude-code/testing'
+import { mock, type Engine, type MockClock } from 'claude-code/testing'
 
 export const files = new Map<string, { text: string; version: number }>()
 let nextVersion = 1
@@ -24,13 +24,21 @@ export const agents: { id: string; status: string }[] = []
 export const git: { exitCode: number; stdout: string; stderr: string; throws?: string } = { exitCode: 0, stdout: '', stderr: '' }
 /** Processes the plugin ran (argv joined). */
 export const processes: string[] = []
+/** Each compaction as the engine ran it: the trigger and the conversation it became. */
+export const compactions: { trigger: string; messages: { role: string; text: string }[]; handoffBefore?: string }[] = []
+/** What `$.session.version()` answers. */
+export const version = { version: '2.1.333 (Claude Code)', base: '2.1.333' as string | undefined }
 /** What `$.model.fork` answers (`reason`: it can't), and the prompts it was given. */
 export const fork: { text: string; reason?: string; prompts: string[] } = { text: '', prompts: [] }
 
 // The engine hands fs hooks absolute paths; tests name files from the repo root.
 const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : path)
 
-export function world(on: On, seed: Record<string, string> = {}): MockClock {
+// The test's engine, so /compact can raise session.compact through the plugin as Claude Code does.
+let engineOf: Engine | undefined
+
+export function world(on: On, seed: Record<string, string> = {}, $?: Engine): MockClock {
+  engineOf = $
   files.clear()
   session.id = 's1'
   registered.length = 0
@@ -42,6 +50,8 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   engine.refuse = undefined
   agents.length = 0
   processes.length = 0
+  compactions.length = 0
+  Object.assign(version, { version: '2.1.333 (Claude Code)', base: '2.1.333' })
   Object.assign(fork, { text: '## 2. Done so far\nwork done', reason: undefined, prompts: [] })
   Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
   engine.readOnly = undefined
@@ -75,9 +85,16 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   })
   on('command.register', (_, e) => (registered.push(e.name), { value: { command: e.name } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.run', (_, e) => {
+  on('command.run', async (_, e) => {
     if (engine.refuse === e.command) throw new Error('a turn is running')
     ran.push(`${e.command} ${e.args}`.trim())
+    if (e.command === 'compact') {
+      if (!engineOf) throw new Error('world: pass $ to compact')
+      const handoffBefore = files.get('.ralph/handoff.md')?.text
+      const result = await engineOf.session.compact({ trigger: 'manual', messages: [] })
+      compactions.push({ trigger: 'manual', messages: (result.messages ?? []).map(m => ({ role: m.role, text: m.text })), handoffBefore })
+      context.tokens = undefined // unknown until the next request (M0 U5)
+    }
     return { text: '' }
   })
   on('ui.toast', (_, e) => (toasts.push(e.text), { value: undefined }))
@@ -87,16 +104,20 @@ export function world(on: On, seed: Record<string, string> = {}): MockClock {
   on('ui.status', (_, e) => (statusLines.push(e.text), { value: undefined }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { ...context }, rateLimits: [] } }))
   on('turn.complete', () => ({ text: '' }))
-  on('agent.list', () => ({ value: agents.map(a => ({ ...a, description: '', type: 'general-purpose', kind: 'local_agent' })) }))
+  // Only `status` is read; the rest of AgentInfo stays out.
+  // Core's own compaction: a summary, unless a plugin above answers.
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'core summary', toolUses: [] }] }))
+  on('session.version', () => ({ value: { ...version, builtAt: '' } as never }))
+  on('agent.list', () => ({ value: agents.map(a => ({ ...a, description: '', type: 'general-purpose', kind: 'local_agent' })) as never }))
   on('model.fork', (_, e) => {
     fork.prompts.push(e.prompt)
     const usage = { input_tokens: 1, output_tokens: 1 }
-    return { value: fork.reason ? { isAnswered: false, reason: fork.reason } : { isAnswered: true, text: fork.text, usage } }
+    return { value: (fork.reason ? { isAnswered: false, reason: fork.reason } : { isAnswered: true, text: fork.text, usage }) as never }
   })
   on('process.run', (_, e) => {
     processes.push(e.argv.join(' '))
     if (git.throws) throw new Error(git.throws)
-    return { value: { exitCode: git.exitCode, stdout: git.stdout, stderr: git.stderr } }
+    return { value: { exitCode: git.exitCode, stdout: git.stdout, stderr: git.stderr } as never }
   })
   return mock.clock(on)
 }
