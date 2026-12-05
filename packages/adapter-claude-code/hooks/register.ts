@@ -12,6 +12,8 @@ import {
   pauseGoal,
   releaseRearm,
   resumeGoal,
+  rotationConfig,
+  rotationSummary,
   sessionKey,
   settleGoal,
   statusLine,
@@ -32,6 +34,9 @@ const USAGE = 'usage: /ralph status | pause | resume'
 // /clear (U4). One slot: a reload in between, or a second clear before the
 // start, loses that re-arm (never re-arms the wrong goal).
 let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | undefined
+
+// The rotation settings from userConfig, read at each load (a change in /config reloads the module).
+let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
 
 // Re-arms the native goal in the new session. Run from a timer: $.command.run
 // is refused or blocks inside some hooks (ADR 0003, H3 step 4).
@@ -91,7 +96,8 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
     // A settle that can't be written (read-only .ralph/) still leaves a report.
     const goal = await settledGoal($, key).catch(() => goalFor(io, key))
     await refreshStatus($, key)
-    return statusReport(goal, await usage($))
+    const now = await usage($)
+    return statusReport(goal, now, rotationSummary(rotation, now?.window))
   }
   // Settled first, so a goal the evaluator already judged met can't be paused.
   const before = await settledGoal($, key)
@@ -115,8 +121,11 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
   return needsRearm ? 'resumed: re-arming the goal /clear ended while paused' : 'resumed'
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  // An invalid value turns rotation off (the goal is still kept) and says why, rather than failing the load.
+  rotation = rotationConfig(options)
   on('session.start', async ($, e, next) => {
+    if ('error' in rotation) $.ui.toast(`ralph: rotation is off: ${rotation.error}`)
     await $.command.register({
       name: 'ralph',
       description: 'Ralph, the /goal companion: status, pause or resume the goal it keeps',

@@ -60,7 +60,14 @@ Private, not published.
   refused re-arm can be retried. `settleGoal` marks an `active`/`paused` goal
   `met`/`cleared` when the transcript says so (`nativeEnding`,
   whitespace-insensitive condition match).
-- **Status** (`statusReport(goal, usage?)`, `statusLine(goal, usage)`,
+- **Rotation settings** (`rotationConfig(options)` → `{ config }` or
+  `{ error }`, never throws; `rotationThreshold(config, window)`,
+  `rotationDue(config, usage)`, `rotationSummary(settings, window)`):
+  `rotate` (default true), `rotateAtPercent` (whole 0–95, default 60, 0 =
+  off), `rotateAtTokens` (whole ≥ 0, default 0 = off); both 0 with `rotate`
+  on is an error. The threshold is the lower of the two in this window; a
+  rotation is never due while context is unknown (right after a compaction).
+- **Status** (`statusReport(goal, usage?, rotation?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as
   `ralph: goal active · …` (undefined without a goal).
@@ -86,7 +93,8 @@ Private, not published.
   `EVENTS_FILE`, `EVENTS_ARCHIVE`, `EVENTS_MAX_CHARS`, `appendEvent`,
   `readEvents`, `CLEAR_WORDS`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
   `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
-  `statusReport`, `statusLine`, `formatTokens`, `display`.
+  `statusReport`, `statusLine`, `formatTokens`, `display`, `DEFAULT_ROTATION`,
+  `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`.
 
 ## Tests
 

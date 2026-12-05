@@ -29,7 +29,7 @@ test('/ralph status with no goal file says there is no goal', async ($, on) => {
 
   const { text } = await $.command.run(ralph('status'))
 
-  expect(text).toBe('no goal recorded for this session')
+  expect(text).toBe('no goal recorded for this session\nrotation: at 600K: 60% of the window')
 })
 
 test('/ralph status (and bare /ralph) reads this session goal from .ralph/goal.json', async ($, on) => {
@@ -47,7 +47,7 @@ test('/ralph status does not show another session goal', async ($, on) => {
 
   const { text } = await $.command.run(ralph('status'))
 
-  expect(text).toBe('no goal recorded for this session')
+  expect(text).toBe('no goal recorded for this session\nrotation: at 600K: 60% of the window')
 })
 
 test('an unknown subcommand prints usage', async ($, on) => {
