@@ -67,6 +67,14 @@ Private, not published.
   off), `rotateAtTokens` (whole ≥ 0, default 0 = off); both 0 with `rotate`
   on is an error. The threshold is the lower of the two in this window; a
   rotation is never due while context is unknown (right after a compaction).
+- **Clean boundary** (`boundarySkip(turn, agents)`): why a main-thread
+  turn end is not a place to rotate (`aborted`, `turn-<reason>` for any
+  reason but `answer`, `subagents-running (<n>)` while an agent is
+  `pending`/`running`/`waiting`), or undefined.
+- **Handoff** (`renderHandoff(goal, key, at, git)`, `gitStatusSection`,
+  `writeHandoff`, `HANDOFF_FILE` = `.ralph/handoff.md`): the goal and the
+  repository state (`git status` output, or why it failed) as indented
+  blocks, so no file name can break the markdown.
 - **Status** (`statusReport(goal, usage?, rotation?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as
@@ -94,7 +102,8 @@ Private, not published.
   `readEvents`, `CLEAR_WORDS`, `carryGoalAcrossClear`, `nativeGoalFromTranscript`,
   `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`, `DEFAULT_ROTATION`,
-  `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`.
+  `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`, `boundarySkip`, `HANDOFF_FILE`, `renderHandoff`,
+  `gitStatusSection`, `writeHandoff`.
 
 ## Tests
 

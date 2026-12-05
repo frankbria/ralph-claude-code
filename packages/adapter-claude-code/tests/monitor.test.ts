@@ -1,0 +1,118 @@
+import { expect, test } from 'claude-code/testing'
+
+import { agents, context, events, files, git, processes, ralph, slash, turnEnd, world } from './world.ts'
+
+const C = 'all tests in test/auth pass'
+const handoff = () => files.get('.ralph/handoff.md')?.text
+
+// The default threshold is 60% of the 1M window: 600K.
+async function overThreshold($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1]) {
+  world(on)
+  await $.command.run(slash('goal', C))
+  context.tokens = 640_000
+}
+
+test('below the threshold nothing happens: no handoff, no git', async ($, on) => {
+  world(on)
+  await $.command.run(slash('goal', C))
+  context.tokens = 599_999
+
+  await $.turn.complete(turnEnd)
+
+  expect(handoff()).toBe(undefined)
+  expect(processes).toEqual([])
+})
+
+test('at a clean boundary over the threshold the handoff is written and records git status', async ($, on) => {
+  await overThreshold($, on)
+  git.stdout = '## main...origin/main [ahead 1]\n M src/auth.ts\n?? notes.md\n'
+
+  await $.turn.complete(turnEnd)
+
+  expect(processes).toEqual(['git status --porcelain=v1 --branch'])
+  expect(handoff()).toContain(`## Goal\n\n    ${C}`)
+  expect(handoff()).toContain('## Repository state\n\n`git status --porcelain=v1 --branch`:\n\n    ## main...origin/main [ahead 1]\n     M src/auth.ts\n    ?? notes.md\n')
+  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'handoff', key: 'claude-code:s1', tokens: 640_000 }))
+})
+
+test('an interrupted turn is not a boundary', async ($, on) => {
+  await overThreshold($, on)
+
+  await $.turn.complete({ ...turnEnd, isAborted: true, reason: 'aborted' })
+
+  expect(handoff()).toBe(undefined)
+  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'rotation-skipped', reason: 'aborted' }))
+})
+
+test('a turn that ended on an error or a refusal is not a boundary', async ($, on) => {
+  await overThreshold($, on)
+
+  await $.turn.complete({ ...turnEnd, reason: 'error' })
+  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'rotation-skipped', reason: 'turn-error' }))
+  await $.turn.complete({ ...turnEnd, reason: 'refusal', refusal: { category: null, explanation: null } })
+  expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'rotation-skipped', reason: 'turn-refusal' }))
+
+  expect(handoff()).toBe(undefined)
+})
+
+test('no boundary while a subagent is pending, running or waiting; finished ones do not count', async ($, on) => {
+  await overThreshold($, on)
+
+  for (const status of ['pending', 'running', 'waiting']) {
+    agents.splice(0, agents.length, { id: 'a1', status }, { id: 'a2', status: 'completed' })
+    await $.turn.complete(turnEnd)
+    expect(events().at(-1)).toEqual(expect.objectContaining({ event: 'rotation-skipped', reason: 'subagents-running (1)' }))
+  }
+  expect(handoff()).toBe(undefined)
+
+  agents.splice(0, agents.length, { id: 'a1', status: 'completed' }, { id: 'a2', status: 'idle' }, { id: 'a3', status: 'killed' })
+  await $.turn.complete(turnEnd)
+  expect(handoff()).toContain('## Repository state')
+})
+
+test('a subagent turn ending is never a boundary; it changes nothing', async ($, on) => {
+  await overThreshold($, on)
+  const logged = events().length
+
+  await $.turn.complete({ ...turnEnd, agentId: 'a1' })
+
+  expect(events().length).toBe(logged)
+  expect(handoff()).toBe(undefined)
+})
+
+test('a paused goal is not rotated', async ($, on) => {
+  await overThreshold($, on)
+  await $.command.run(ralph('pause'))
+
+  await $.turn.complete(turnEnd)
+
+  expect(handoff()).toBe(undefined)
+})
+
+test('outside a git repository the handoff says why there is no status', async ($, on) => {
+  await overThreshold($, on)
+  Object.assign(git, { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository (or any of the parent directories): .git\n' })
+
+  await $.turn.complete(turnEnd)
+
+  expect(handoff()).toContain('`git status` failed: fatal: not a git repository (or any of the parent directories): .git')
+})
+
+test('a refused process still writes the handoff', async ($, on) => {
+  await overThreshold($, on)
+  git.throws = 'process.run: git not found'
+
+  await $.turn.complete(turnEnd)
+
+  // A throwing engine hook is skipped, so the call fails with the engine's own error.
+  expect(handoff()).toMatch(/`git status` failed: HooksError: /)
+})
+
+test('rotation off: no handoff', { options: { rotate: false } }, async ($, on) => {
+  await overThreshold($, on)
+
+  await $.turn.complete(turnEnd)
+
+  expect(handoff()).toBe(undefined)
+  expect(processes).toEqual([])
+})

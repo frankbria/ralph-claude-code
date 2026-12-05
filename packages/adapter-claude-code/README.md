@@ -16,7 +16,7 @@ What the plugin hooks and does in a session:
 | `session.end` (`reason: clear`) | for an `active` goal, reads the old session's transcript back from the end (1 MiB steps that each re-read the step after, at most 64 MiB) until a `goal_status` record turns up, while `$.session` still answers for the old session |
 | `classic.SessionStart` (`source: clear`) | settles the old goal (`carryGoalAcrossClear`): shown **met** or **cleared** in the transcript → marked so, never re-armed; still active → moved to `claude-code:<newId>` and re-armed with `$.command.run({ command: 'goal', args })` from a timer (not inside the hook, ADR 0003), which first re-checks that the goal is still active (a `/goal clear` in between wins). Logs `carried`, then `rearmed` (or `failed`, toasted). A goal Ralph has as `cleared`/`met` is never re-armed |
 | `classic.SessionStart` (`source: compact`) | the native goal survives compaction (M0 U9): logs `compacted` with the goal's state and runs nothing |
-| `turn.complete` (main thread only) | settles an `active`/`paused` goal from the transcript (the native verdict `met`, or a native clear → marked so) and redraws the status line with the exact context use (M0 U5) |
+| `turn.complete` (main thread only) | settles an `active`/`paused` goal from the transcript (the native verdict `met`, or a native clear → marked so) and redraws the status line with the exact context use (M0 U5). Then the **Context Monitor**: for an `active` goal whose context reached the threshold (Settings), only at a **clean boundary**: never after an interrupted turn (`isAborted`), a turn whose `reason` is not `answer` (error, refusal), or while a subagent is `pending`, `running` or `waiting` (`$.agent.list()`). There it writes `.ralph/handoff.md` with the goal and `git status --porcelain=v1 --branch` as Ralph ran it (logged `handoff`); otherwise it logs `rotation-skipped` with the reason (`aborted`, `turn-error`, `subagents-running (2)`). The rotation itself is #417 |
 | `command.run` on `ralph` | `/ralph status` (or bare `/ralph`): the goal, its state (settled from the transcript first), context use, rotation count and the rotation threshold (Settings). `/ralph pause`: an `active` goal becomes `paused`, so Ralph neither re-arms it after `/clear` nor (M2) rotates; the native `/goal` is not touched. `/ralph resume`: back to `active`; when a `/clear` ended the native goal while paused, it is re-armed from a timer |
 
 ## Settings
@@ -51,7 +51,7 @@ line when the session has no goal. Redrawn on `/goal`, `/ralph`, `/clear`,
 
 It reads and writes files only under `.ralph/` through `$.fs` (writes are
 compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls,
-runs no processes and never approves a tool call (vision §8).
+runs one process, read-only `git status` for the handoff, and never approves a tool call (vision §8).
 
 ## Known limits
 
