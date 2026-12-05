@@ -89,7 +89,8 @@ Private, not published.
   extra)` adds one to the goal's `rotations` by compare-and-swap (only while
   the record still has that condition) and logs `rotated`;
   `versionAtLeast(base, MIN_CLAUDE_CODE)` gates rotation on Claude Code
-  2.1.332 or newer.
+  2.1.332 or newer; `resumePrompt(verdict)` is the prompt that resumes a
+  `/goal` run after a rotation at the goal's check.
 - **Status** (`statusReport(goal, usage?, rotation?)`, `statusLine(goal, usage)`,
   `formatTokens`): `/ralph status` text and the status line
   `goal active · ctx 212K/1M · rotation 3`, which Claude Code shows as

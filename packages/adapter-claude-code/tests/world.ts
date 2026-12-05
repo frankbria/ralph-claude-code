@@ -22,6 +22,10 @@ export const toasts: string[] = []
 export const agents: { id: string; status: string }[] = []
 /** What `git status` answers; a test sets `throws` to make the engine refuse the process. */
 export const git: { exitCode: number; stdout: string; stderr: string; throws?: string } = { exitCode: 0, stdout: '', stderr: '' }
+/** What the native /goal's Stop hook answers beneath Ralph: `block` = not met yet, keep going. */
+export const nativeStop: { block?: string } = {}
+/** Prompts the plugin submitted. */
+export const submitted: string[] = []
 /** Processes the plugin ran (argv joined). */
 export const processes: string[] = []
 /** Each compaction as the engine ran it: the trigger and the conversation it became. */
@@ -51,6 +55,8 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   agents.length = 0
   processes.length = 0
   compactions.length = 0
+  nativeStop.block = undefined
+  submitted.length = 0
   Object.assign(version, { version: '2.1.333 (Claude Code)', base: '2.1.333' })
   Object.assign(fork, { text: '## 2. Done so far\nwork done', reason: undefined, prompts: [] })
   Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
@@ -101,6 +107,8 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   on('session.info', () => ({ value: { transcriptPath: transcriptOf(session.id) } }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('classic.SessionStart', () => ({}))
+  on('classic.Stop', () => (nativeStop.block ? { block: nativeStop.block, stopReason: nativeStop.block } : {}))
+  on('prompt.submit', (_, e) => (submitted.push(e.text), { text: e.text }))
   on('ui.status', (_, e) => (statusLines.push(e.text), { value: undefined }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { ...context }, rateLimits: [] } }))
   on('turn.complete', () => ({ text: '' }))
@@ -121,6 +129,9 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   })
   return mock.clock(on)
 }
+
+/** The Stop event at the end of a main-thread response (the native /goal judges here). */
+export const stopEvent = { session_id: 's1', transcript_path: '/t/s1.jsonl', cwd: '/r', stop_hook_active: true, last_assistant_message: '' } as never
 
 /** A main-thread turn ending cleanly. */
 export const turnEnd = { answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const

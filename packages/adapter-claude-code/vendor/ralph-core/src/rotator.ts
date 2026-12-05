@@ -32,6 +32,15 @@ export function rotationPacket(handoff: string, rotation: number): string {
   ].join('\n')
 }
 
+/**
+ * The prompt that starts the turn after a rotation inside a /goal run: Ralph
+ * ended the turn at the goal's check to rotate, so the check's verdict (why
+ * the goal is not met yet) is handed back as the next prompt.
+ */
+export function resumePrompt(verdict: string): string {
+  return `Continue toward the /goal. Its last check said: ${verdict}`
+}
+
 /** Counts a rotation on the goal (still the goal with that condition) and logs it. Resolves to the goal afterwards. */
 export async function recordRotation(io: IO, key: string, condition: string, extra: Record<string, unknown> = {}): Promise<GoalRecord | undefined> {
   let goal: GoalRecord | undefined

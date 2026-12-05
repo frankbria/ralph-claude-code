@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { compactions, context, engine, events, fork, goals, ralph, ran, slash, statusLines, toasts, turnEnd, version, world } from './world.ts'
+import { compactions, context, engine, events, fork, goals, nativeStop, ralph, ran, slash, statusLines, stopEvent, submitted, toasts, turnEnd, version, world } from './world.ts'
 
 const C = 'all tests in test/auth pass'
 const DEAD_END = '- mocking the clock: the suite uses real time (abandoned)'
@@ -105,4 +105,62 @@ test('/ralph status counts the rotations', async ($, on) => {
   await $.turn.complete(turnEnd)
 
   expect((await $.command.run(ralph('status'))).text).toContain('rotations: 1')
+})
+
+// A /goal run is one turn: the native goal blocks each Stop until it is met,
+// so turn.complete comes only at the end (live, 2.1.336). Ralph ends the turn
+// at a blocked Stop when a rotation is due, rotates, and hands the goal's
+// verdict back as the next prompt.
+const UNMET = 'count.txt holds 1, not 3'
+
+test('in a goal run, a due rotation ends the turn at the goal check, compacts, and resumes with the check\'s verdict', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+
+  const stop = await $.classic.Stop(stopEvent)
+  expect(stop.block).toBe(undefined)
+  await $.turn.complete(turnEnd)
+
+  expect(compactions).toHaveLength(1)
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]).toContain(UNMET)
+  expect(submitted[0]).toMatch(/^Continue toward the \/goal/)
+  expect(goals()['claude-code:s1']).toEqual(expect.objectContaining({ state: 'active', rotations: 1 }))
+})
+
+test('under the threshold, or with the goal paused, the goal check blocks as it would without Ralph', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+  context.tokens = 650_000
+  await $.command.run(ralph('pause'))
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+  expect(submitted).toEqual([])
+})
+
+test('a Stop the goal does not block (met, or no goal) is left alone', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  expect(await $.classic.Stop(stopEvent)).toEqual({})
+})
+
+test('a rotation that fails after the turn was ended still resumes the goal', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+  engine.refuse = 'compact'
+
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete(turnEnd)
+
+  expect(compactions).toHaveLength(0)
+  expect(submitted).toHaveLength(1)
+  expect(events().some(e => e.event === 'failed' && e.during === 'rotate')).toBe(true)
 })

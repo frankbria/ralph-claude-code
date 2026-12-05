@@ -13,6 +13,7 @@ import {
   pauseGoal,
   MIN_CLAUDE_CODE,
   recordRotation,
+  resumePrompt,
   rotationPacket,
   versionAtLeast,
   renderHandoff,
@@ -49,6 +50,10 @@ let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | und
 // The packet Ralph's own compaction answers with, set only while Ralph runs
 // /compact (ADR 0003: recognised by this flag, never by the trigger).
 let packet: string | undefined
+
+// The native goal's unmet verdict, set when Ralph ended a /goal run's turn at
+// its check to rotate there; turn.complete hands it back as the next prompt.
+let resumeWith: string | undefined
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
@@ -288,6 +293,26 @@ export const register: Register = (on, options) => {
 
   // Each main-thread turn: settle the record from the native goal's verdict
   // and redraw the status line with the context use now exact (M0 U5).
+  // A /goal run is one turn: the native goal is a Stop hook that blocks the
+  // turn's end until it is met, so turn.complete comes only at the end (live,
+  // 2.1.336). Where it blocks and a rotation is due, Ralph lets the turn end
+  // instead: turn.complete rotates, then resumes the run with the verdict.
+  on('classic.Stop', async ($, e, next) => {
+    const result = await next(e)
+    if (!result.block) return result
+    try {
+      const goal = await goalFor(engineIO($), sessionKey(AGENT, await $.session.id()))
+      const now = await usage($)
+      if (goal?.state !== 'active' || !('config' in rotation) || !rotationDue(rotation.config, now)) return result
+      if (boundarySkip({ isAborted: false, reason: 'answer' }, await $.agent.list())) return result
+    } catch {
+      return result
+    }
+    resumeWith = result.block
+    const { block: _, stopReason: __, ...rest } = result
+    return rest
+  })
+
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined) {
@@ -299,6 +324,15 @@ export const register: Register = (on, options) => {
         await refreshStatus($, key, goal)
         if (await monitor($, key, goal, await usage($), e)) await refreshStatus($, key)
       })().catch(() => undefined)
+      // Rotated or not, a /goal run Ralph ended goes on.
+      if (resumeWith !== undefined) {
+        const verdict = resumeWith
+        resumeWith = undefined
+        await $.prompt.submit({ text: resumePrompt(verdict) }).catch(async err => {
+          $.ui.toast(`ralph: could not resume the /goal after a rotation (${String(err)}): send any prompt to go on`)
+          await appendEvent(engineIO($), { event: 'failed', during: 'resume', reason: String(err) }).catch(() => undefined)
+        })
+      }
     }
     return result
   })
