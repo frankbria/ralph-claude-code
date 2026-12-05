@@ -35,6 +35,7 @@ test('node IO reads a file and null for a missing one, and refuses every write',
 })
 
 test('node IO refuses a FIFO without hanging, and a file over the 4 MiB cap', async () => {
+  // A file swapped between check and read (the one-handle fix) is a race no test here pins down.
   const root = await repo({})
   await promisify(execFile)('mkfifo', [join(root, '.ralph/fifo')])
   await assert.rejects(nodeIO(root).read('.ralph/fifo'), /not a regular file/)
