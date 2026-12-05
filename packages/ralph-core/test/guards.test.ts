@@ -54,6 +54,9 @@ test('the progress fingerprint changes with a commit, a staged or unstaged edit,
   // Ralph's own files, which every rotation writes, are not progress.
   assert.equal(progressFingerprint({ ...base, status: '## main\n M a.ts\n?? .ralph/\n M .ralph/goal.json\n?? .ralph\n' }), fp)
   assert.notEqual(progressFingerprint({ ...base, status: '## main\n M a.ts\n?? .ralphrc\n' }), fp)
+  // A session started in app/: git reports Ralph's files from the repository root.
+  assert.equal(progressFingerprint({ ...base, status: '## main\n M a.ts\n?? app/.ralph/\n M app/.ralph/goal.json\n' }), fp)
+  assert.notEqual(progressFingerprint({ ...base, status: '## main\n M a.ts\n?? app/.ralphrc\n' }), fp)
 })
 
 test('stalled: the second rotation in a row with nothing changed', () => {

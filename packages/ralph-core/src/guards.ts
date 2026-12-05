@@ -24,15 +24,15 @@ function fnv1a(text: string): string {
   return (h >>> 0).toString(16).padStart(8, '0')
 }
 
-/** A `git status --porcelain` line about Ralph's own control files (`.ralph/…`), which every rotation writes. */
-const ralphOwn = (line: string): boolean => /^.. "?\.ralph(\/|"?$)/.test(line)
+/** A `git status --porcelain` line about Ralph's own control files (`.ralph/…`, under any folder: git reports paths from the repository root, the session may start below it), which every rotation writes. */
+const ralphOwn = (line: string): boolean => /^.. "?(?:[^"]*\/)?\.ralph(\/|"?$)/.test(line)
 
 /**
  * The repository's progress at a rotation: HEAD (a new commit) and a hash of
- * `git status` and `git diff HEAD` (an edit, a new file). It stands in for
- * "check results", which Ralph cannot read. Ralph's own `.ralph/` lines are
- * left out of the status (the diff must be taken without them too:
- * `git diff HEAD -- . ':(exclude).ralph'`), or each rotation would look like progress.
+ * `git status` and `diff` (the adapter's staged blobs and file contents: an
+ * edit, a new file). It stands in for "check results", which Ralph cannot
+ * read. Ralph's own `.ralph/` lines are left out of the status (the adapter
+ * leaves them out of `diff` too, `':(exclude).ralph'`), or each rotation would look like progress.
  */
 export function progressFingerprint(git: { head: string; status: string; diff: string }): string {
   const status = git.status
