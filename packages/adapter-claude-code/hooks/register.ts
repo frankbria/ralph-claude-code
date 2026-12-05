@@ -182,6 +182,24 @@ function worktreePaths(z: string): string[] {
   return paths
 }
 
+// shortcut: past this many changed files a failed batch hash leaves the guard off for that rotation rather than run a git per file.
+const MAX_ONE_BY_ONE = 100
+
+// Each path's content as git would store it, read with no filter, from the
+// repository's root (porcelain paths are relative to it, not to the session's
+// folder); undefined when git can't tell.
+async function contentHashes(run: (argv: string[], init?: { stdin?: string; cwd?: string }) => Promise<{ exitCode: number; stdout: string }>, paths: string[]): Promise<string | undefined> {
+  const top = await run([...GIT, 'rev-parse', '--show-toplevel'])
+  if (top.exitCode !== 0) return undefined
+  const hash = (list: string[]) => run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], { stdin: `${list.join('\n')}\n`, cwd: top.stdout.trim() })
+  const all = await hash(paths)
+  if (all.exitCode === 0) return all.stdout
+  // A broken symlink or a submodule's folder fails the batch: hash file by file, leaving those out (their status lines still count).
+  if (paths.length > MAX_ONE_BY_ONE) return undefined
+  const one = await Promise.all(paths.map(async p => { const r = await hash([p]); return `${p}\0${r.exitCode === 0 ? r.stdout : '-\n'}` }))
+  return one.join('')
+}
+
 // The repository's progress (#418): HEAD, the staged blobs, and every changed
 // or untracked file's content as git would store it; undefined when git can't
 // tell. No working-tree diff: Ralph's git calls run no external diff, textconv
@@ -189,17 +207,17 @@ function worktreePaths(z: string): string[] {
 async function progressOf($: EngineInterface, git: GitStatus): Promise<string | undefined> {
   if ('error' in git) return undefined
   try {
-    const run = (argv: string[], stdin?: string) => $.process.run(argv, { timeoutMs: 10_000, ...(stdin === undefined ? {} : { stdin }) })
+    const run = (argv: string[], init: { stdin?: string; cwd?: string } = {}) => $.process.run(argv, { timeoutMs: 10_000, ...init })
     const head = await run([...GIT, 'rev-parse', '--verify', '--quiet', 'HEAD'])
     const staged = await run([...GIT, 'diff', '--cached', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--', '.', ':(exclude).ralph'])
     const changed = await run([...GIT, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.', ':(exclude).ralph'])
     if (staged.exitCode !== 0 || changed.exitCode !== 0) return undefined
     const paths = worktreePaths(changed.stdout)
-    const hashes = paths.length > 0 ? await run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], `${paths.join('\n')}\n`) : undefined
-    if (hashes && hashes.exitCode !== 0) return undefined
+    const hashes = paths.length > 0 ? await contentHashes(run, paths) : ''
+    if (hashes === undefined) return undefined
     // No first commit yet (unborn HEAD) still has a state to compare.
     const at = head.exitCode === 0 ? head.stdout : '(no commit)'
-    return progressFingerprint({ head: at, status: git.output, diff: `${staged.stdout}\0${paths.join('\0')}\0${hashes?.stdout ?? ''}` })
+    return progressFingerprint({ head: at, status: git.output, diff: `${staged.stdout}\0${paths.join('\0')}\0${hashes}` })
   } catch {
     return undefined
   }

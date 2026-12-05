@@ -1,6 +1,6 @@
 import { expect, test, type Engine } from 'claude-code/testing'
 
-import { compactions, context, events, git, goals, processes, ralph, repo, slash, statusLines, toasts, endTurn, nativeStop, stopEvent, turnEnd, world } from './world.ts'
+import { compactions, context, events, git, goals, hashCwds, processes, ralph, repo, slash, statusLines, toasts, endTurn, nativeStop, stopEvent, turnEnd, world } from './world.ts'
 
 const C = 'all tests in test/auth pass'
 const S1 = 'claude-code:s1'
@@ -218,5 +218,22 @@ test('a repository with no commit yet still pauses when nothing changes', async 
   await endTurn($)
 
   expect(compactions).toHaveLength(2)
+  expect(goals()[S1]).toEqual(expect.objectContaining({ state: 'paused', pausedFor: 'no progress' }))
+})
+
+test('files are hashed from the repository root; a dangling symlink or a submodule does not switch the guard off', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  repo.untracked = { 'link-to-nowhere': 'BROKEN' }
+  for (const v of ['v1', 'v2', 'v3']) {
+    repo.modified = { 'src/auth.ts': v }
+    await rotateThen($, 3)
+  }
+  expect(compactions).toHaveLength(3) // edits seen past the broken entry
+  expect(hashCwds.every(c => c === '/r')).toBe(true)
+
+  await rotateThen($, 3) // nothing changes from here: rotation 4, then a pause
+  context.tokens = 650_000
+  await endTurn($)
   expect(goals()[S1]).toEqual(expect.objectContaining({ state: 'paused', pausedFor: 'no progress' }))
 })

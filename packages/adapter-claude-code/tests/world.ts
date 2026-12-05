@@ -27,6 +27,8 @@ export const nativeStop: { block?: string } = {}
 /** Prompts the plugin submitted. */
 export const submitted: string[] = []
 /** The repository the progress fingerprint reads: HEAD, `git diff --cached` (`diff`), untracked and modified files by content. */
+/** The folder each `git hash-object` ran in. */
+export const hashCwds: (string | undefined)[] = []
 export const repo: { head: string; diff: string; untracked: Record<string, string>; modified: Record<string, string> } = { head: 'c0ffee', diff: '', untracked: {}, modified: {} }
 /** Processes the plugin ran (argv joined). */
 export const processes: string[] = []
@@ -63,6 +65,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   Object.assign(fork, { text: '## 2. Done so far\nwork done', reason: undefined, prompts: [] })
   Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
   Object.assign(repo, { head: 'c0ffee', diff: '', untracked: {}, modified: {} })
+  hashCwds.length = 0
   engine.readOnly = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
@@ -129,8 +132,10 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     processes.push(e.argv.join(' '))
     if (git.throws) throw new Error(git.throws)
     const content = { ...repo.untracked, ...repo.modified }
-    const stdout = e.argv.includes('rev-parse')
-      ? `${repo.head}\n`
+    const stdout = e.argv.includes('--show-toplevel')
+      ? '/r\n'
+      : e.argv.includes('rev-parse')
+        ? `${repo.head}\n`
       : e.argv.includes('diff')
         ? repo.diff
         : e.argv.includes('status') && e.argv.includes('-z')
@@ -138,8 +143,11 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
           : e.argv.includes('hash-object')
             ? (e.init?.stdin ?? '').split('\n').filter(Boolean).map(p => `h(${content[p]})\n`).join('')
             : git.stdout
-    const unborn = e.argv.includes('rev-parse') && repo.head === ''
-    return { value: { exitCode: unborn ? 1 : git.exitCode, stdout: unborn ? '' : stdout, stderr: git.stderr } as never }
+    const unborn = e.argv.includes('HEAD') && e.argv.includes('rev-parse') && repo.head === ''
+    // A path whose content is BROKEN (a dangling symlink, a submodule's folder) fails hash-object.
+    const broken = e.argv.includes('hash-object') && (e.init?.stdin ?? '').split('\n').some(p => content[p] === 'BROKEN')
+    if (e.argv.includes('hash-object')) hashCwds.push(e.init?.cwd)
+    return { value: { exitCode: unborn || broken ? 1 : git.exitCode, stdout: unborn ? '' : stdout, stderr: git.stderr } as never }
   })
   return mock.clock(on)
 }
