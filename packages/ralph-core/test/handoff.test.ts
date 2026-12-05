@@ -145,3 +145,9 @@ test('a fence inside a list item (indented 4) hides a `# 5.` comment in it', () 
   assert.match(parsed.get(3) ?? '', /# 5\. Run migrations/)
   assert.equal(parsed.get(5), 'ship')
 })
+
+test('a numbered subheading (### 5.) inside section 2 does not take section 5', () => {
+  const parsed = parseHandoff('## 2. Done so far\n### 5. Migration results\nok\n## 5. Next steps\nship')
+  assert.match(parsed.get(2) ?? '', /### 5\. Migration results/)
+  assert.equal(parsed.get(5), 'ship')
+})

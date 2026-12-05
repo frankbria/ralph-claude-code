@@ -82,31 +82,32 @@ function closeFences(text: string): string {
 
 /** Sections 2–7 of the fork's text by number; a heading the fork left out is absent. */
 export function parseHandoff(text: string, notFences: ReadonlySet<number> = new Set()): Map<number, string> {
-  const sections = new Map<number, string>()
-  let current: number | undefined
-  let lines: string[] = []
-  const close = () => {
-    if (current !== undefined && !sections.has(current)) sections.set(current, lines.join('\n').replace(/^(\s*\n)+/, '').trimEnd()) // blank lines only: an indented code block keeps its first line's indent
-  }
   // Inside a fenced block a `# 5. …` line is a shell comment, not a heading.
   let fence: string | undefined
   let opener = -1
   const all = text.replace(/\r\n?/g, '\n').split('\n')
+  const found: { i: number; n: number; depth: number }[] = []
   for (const [i, line] of all.entries()) {
     const step = notFences.has(i) ? { fence, isFence: false } : fenceStep(fence, line)
     if (fence === undefined && step.fence !== undefined) opener = i
     fence = step.fence
     // `## 3. Evidence …`, `### 3) …`; the number decides, the words may vary.
-    const heading = fence === undefined && !step.isFence ? /^ {0,3}#{1,4}\s*([2-7])\s*[.)](?!\d)/.exec(line) : null
-    if (heading) {
-      close()
-      current = Number(heading[1])
-      lines = []
-    } else lines.push(line)
+    const heading = fence === undefined && !step.isFence ? /^ {0,3}(#{1,4})\s*([2-7])\s*[.)](?!\d)/.exec(line) : null
+    if (heading) found.push({ i, n: Number(heading[2]), depth: heading[1]!.length })
   }
-  close()
   // A fence never closed would hide every later heading: read again with that opener as plain text (closed fences still count).
-  return fence === undefined ? sections : parseHandoff(text, new Set([...notFences, opener]))
+  if (fence !== undefined) return parseHandoff(text, new Set([...notFences, opener]))
+  // A number's section is its shallowest heading; a deeper one with the same number (`### 5.` under `## 2.`) is a subheading.
+  const depth = new Map<number, number>()
+  for (const h of found) depth.set(h.n, Math.min(depth.get(h.n) ?? 9, h.depth))
+  const starts = found.filter((h) => h.depth === depth.get(h.n))
+  const sections = new Map<number, string>()
+  for (const [k, h] of starts.entries()) {
+    if (sections.has(h.n)) continue
+    const body = all.slice(h.i + 1, starts[k + 1]?.i ?? all.length).join('\n')
+    sections.set(h.n, body.replace(/^(\s*\n)+/, '').trimEnd()) // blank lines only: an indented code block keeps its first line's indent
+  }
+  return sections
 }
 
 /** Model text made safe to keep: control characters but tab and newline as `?`. */
