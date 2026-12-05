@@ -32,7 +32,7 @@ const ralphOwn = (line: string): boolean => /^.. "?(?:[^"]*\/)?\.ralph(\/|"?$)/.
  * `git status` and `diff` (the adapter's staged blobs and file contents: an
  * edit, a new file). It stands in for "check results", which Ralph cannot
  * read. Ralph's own `.ralph/` lines are left out of the status (the adapter
- * leaves them out of `diff` too, `':(exclude).ralph'`), or each rotation would look like progress.
+ * leaves them out of `diff` too, every `.ralph` folder in the repository, by a top-level glob exclude), or each rotation would look like progress.
  */
 export function progressFingerprint(git: { head: string; status: string; diff: string }): string {
   const status = git.status

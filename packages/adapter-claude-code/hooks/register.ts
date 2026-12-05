@@ -227,8 +227,8 @@ async function progressOf($: EngineInterface, git: GitStatus): Promise<string | 
   try {
     const run = (argv: string[], init: { stdin?: string; cwd?: string } = {}) => $.process.run(argv, { timeoutMs: 10_000, ...init })
     const head = await run([...GIT, 'rev-parse', '--verify', '--quiet', 'HEAD'])
-    const staged = await run([...GIT, 'diff', '--cached', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--', ':/', ':(exclude).ralph'])
-    const changed = await run([...GIT, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ':/', ':(exclude).ralph'])
+    const staged = await run([...GIT, 'diff', '--cached', '--raw', '-z', '--no-ext-diff', '--no-textconv', '--', ':/', ':(top,exclude,glob)**/.ralph/**'])
+    const changed = await run([...GIT, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ':/', ':(top,exclude,glob)**/.ralph/**'])
     if (staged.exitCode !== 0 || changed.exitCode !== 0) return undefined
     const paths = worktreePaths(changed.stdout)
     const hashes = paths.length > 0 ? await contentHashes(run, paths) : ''

@@ -34,8 +34,8 @@ test('at a clean boundary over the threshold the handoff is written and records 
   expect(processes).toEqual([
     'git -c core.fsmonitor=false status --porcelain=v1 --branch',
     'git -c core.fsmonitor=false rev-parse --verify --quiet HEAD',
-    'git -c core.fsmonitor=false diff --cached --raw -z --no-ext-diff --no-textconv -- :/ :(exclude).ralph',
-    'git -c core.fsmonitor=false status --porcelain=v1 -z --untracked-files=all -- :/ :(exclude).ralph',
+    'git -c core.fsmonitor=false diff --cached --raw -z --no-ext-diff --no-textconv -- :/ :(top,exclude,glob)**/.ralph/**',
+    'git -c core.fsmonitor=false status --porcelain=v1 -z --untracked-files=all -- :/ :(top,exclude,glob)**/.ralph/**',
   ])
   expect(handoff()).toContain(`## 1. Goal\n\n    ${C}`)
   expect(handoff()).toContain('## Repository state\n\n`git status --porcelain=v1 --branch`:\n\n    ## main...origin/main [ahead 1]\n     M src/auth.ts\n    ?? notes.md\n')
