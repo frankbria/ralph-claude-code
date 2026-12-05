@@ -204,3 +204,33 @@ test('on a Claude Code older than 2.1.332 the goal check keeps blocking', async 
 
   expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
 })
+
+test('a handoff writer that cannot answer does not rotate: the conversation is never replaced by placeholders', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+  fork.reason = 'api-error'
+
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete(turnEnd)
+
+  expect(compactions).toHaveLength(0)
+  expect(goals()['claude-code:s1']).toEqual(expect.objectContaining({ rotations: 0 }))
+  expect(events().find(e => e.event === 'rotation-skipped')).toEqual(expect.objectContaining({ reason: 'the handoff writer failed: api-error' }))
+  expect(submitted).toHaveLength(1) // the goal Ralph ended still goes on
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET) // and later checks block, as after any failed rotation
+})
+
+test('an interrupted turn is not resumed: the goal Ralph ended waits for the user', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete({ ...turnEnd, isAborted: true, reason: 'aborted' })
+
+  expect(compactions).toHaveLength(0)
+  expect(submitted).toEqual([])
+})

@@ -158,6 +158,11 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
     const handoff = renderHandoff(goal, key, io.now(), git, note)
     const n = await saveHandoff(io, handoff)
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
+    // A packet of placeholders would replace the conversation with nothing: keep it, as after a failed compaction.
+    if ('error' in note) {
+      failedRotation.add(key)
+      return await skipped(`the handoff writer failed: ${note.error}`)
+    }
     return await rotate($, key, goal, handoff, now)
   } catch (err) {
     failedRotation.add(key)
@@ -342,7 +347,9 @@ export const register: Register = (on, options) => {
         await refreshStatus($, key, goal)
         if (await monitor($, key, goal, await usage($), e)) await refreshStatus($, key)
       })().catch(() => undefined)
-      // Rotated or not, a /goal run Ralph ended goes on.
+      // Rotated or not, a /goal run Ralph ended goes on, unless the user interrupted it.
+      // An interrupted turn is the user's to go on with.
+      if (resumeWith !== undefined && e.isAborted) resumeWith = undefined
       if (resumeWith !== undefined) {
         const verdict = resumeWith
         resumeWith = undefined
