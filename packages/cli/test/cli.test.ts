@@ -34,13 +34,16 @@ test('node IO reads a file and null for a missing one, and refuses every write',
   assert.equal(await io.read('.ralph/new.json'), null)
 })
 
-test('node IO refuses a FIFO, a device and a file over the 4 MiB cap', async () => {
-  // Devices are refused by a stat before any open; a swap between that stat and the open is a race no test here pins down.
+test('node IO refuses a FIFO, a device, a symlink and a file over the 4 MiB cap', async () => {
+  // All refused by an lstat before any open; a swap between it and the open (O_NOFOLLOW) is a race no test here pins down.
   const root = await repo({})
   await promisify(execFile)('mkfifo', [join(root, '.ralph/fifo')])
   await assert.rejects(nodeIO(root).read('.ralph/fifo'), /not a regular file/)
   await symlink('/dev/zero', join(root, '.ralph/dev'))
   await assert.rejects(nodeIO(root).read('.ralph/dev'), /not a regular file/)
+  await writeFile(join(root, '.ralph/real.json'), '{}')
+  await symlink(join(root, '.ralph/real.json'), join(root, '.ralph/link.json'))
+  await assert.rejects(nodeIO(root).read('.ralph/link.json'), /not a regular file/)
   await writeFile(join(root, '.ralph/big'), Buffer.alloc(4 * 2 ** 20 + 1, 97))
   await assert.rejects(nodeIO(root).read('.ralph/big'), /not a regular file/)
 })

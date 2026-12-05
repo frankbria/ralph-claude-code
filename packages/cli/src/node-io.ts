@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open, stat } from 'node:fs/promises'
+import { lstat, open } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import type { IO } from '../../context-packet/src/index.ts'
@@ -21,17 +21,27 @@ export function nodeIO(root: string): IO {
     async read(path) {
       const full = resolve(root, path)
       const refuse = () => new Error(`${path}: not a regular file under ${MAX_READ} bytes`)
-      // Check before opening: opening a device can act on it (a watchdog arms on open).
+      // Check before opening: opening a device can act on it (a watchdog arms
+      // on open). lstat, and O_NOFOLLOW below: a symlink is refused, so one
+      // swapped in after this check can't lead the open to a device.
       let before
       try {
-        before = await stat(full)
+        before = await lstat(full)
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
         throw err
       }
       if (!before.isFile()) throw refuse()
       // O_NONBLOCK: a FIFO swapped in after the check must not hang the open.
-      const file = await open(full, constants.O_RDONLY | constants.O_NONBLOCK)
+      let file
+      try {
+        file = await open(full, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'ENOENT') return null // removed since the check
+        if (code === 'ELOOP') throw refuse()
+        throw err
+      }
       try {
         // The file opened must be the one checked; a swap in between is refused.
         const opened = await file.stat()
