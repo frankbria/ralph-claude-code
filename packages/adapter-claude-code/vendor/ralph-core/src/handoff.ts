@@ -60,11 +60,11 @@ export function handoffPrompt(condition: string): string {
 }
 
 /**
- * One line through CommonMark's fence rule: a fence opens on ``` or ~~~ (3 or
+ * One line through CommonMark's fence rule, at any indent (a list item's fence sits 4+ deep): a fence opens on ``` or ~~~ (3 or
  * more) and closes on the same character, at least as long, with nothing after.
  */
 function fenceStep(fence: string | undefined, line: string): { fence: string | undefined; isFence: boolean } {
-  const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+  const marker = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line)
   if (!marker) return { fence, isFence: false }
   const [, run = '', rest = ''] = marker
   // An opener's info string can't hold a backtick (CommonMark); such a line is text.

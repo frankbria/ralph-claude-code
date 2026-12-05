@@ -138,3 +138,10 @@ test('an unclosed fence later on does not undo a closed fence before it', () => 
 test('a decimal subsection heading (### 2.1) stays inside its section', () => {
   assert.equal(parseHandoff('## 2. Done so far\nlogin\n### 2.1 Auth changes\ntokens').get(2), 'login\n### 2.1 Auth changes\ntokens')
 })
+
+test('a fence inside a list item (indented 4) hides a `# 5.` comment in it', () => {
+  const text = '## 3. Evidence\n1. migrate:\n    ```sh\n  # 5. Run migrations\n    npm run migrate\n    ```\n## 5. Next steps\nship'
+  const parsed = parseHandoff(text)
+  assert.match(parsed.get(3) ?? '', /# 5\. Run migrations/)
+  assert.equal(parsed.get(5), 'ship')
+})
