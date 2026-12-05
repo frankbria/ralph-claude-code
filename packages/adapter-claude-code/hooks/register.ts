@@ -301,6 +301,12 @@ export const register: Register = (on, options) => {
       const sessionId = await $.session.id()
       key = sessionKey(AGENT, sessionId)
       await onGoalCommand(io, key, sessionId, e.args)
+      // A new goal (or a clear) starts the loop guards over; bare /goal changes nothing.
+      if (e.args.trim()) {
+        turnsSince.delete(key)
+        warnedMax.delete(key)
+        failedRotation.delete(key)
+      }
       await refreshStatus($, key)
     } catch (err) {
       $.ui.toast(`ralph: could not record the goal: ${String(err)}`)

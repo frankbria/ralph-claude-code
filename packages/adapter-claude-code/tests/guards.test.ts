@@ -119,3 +119,19 @@ test('in a /goal run, the goal check keeps blocking until minTurnsBetweenRotatio
 
   expect(blocks).toEqual([`[${C}]: not met yet`, `[${C}]: not met yet`, undefined])
 })
+
+test('a new goal in the session starts the guards over: no wait inherited, and its own max-rotations warning', { options: { maxRotations: 1 } }, async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await rotateThen($, 0)
+  await rotateThen($, 0) // at the limit: warned once
+  expect(toasts.filter(t => t.includes('maxRotations'))).toHaveLength(1)
+
+  await $.command.run(slash('goal', 'the docs build'))
+  repo.head = 'c2'
+  await rotateThen($, 0) // goal B's first rotation: no min-turns wait inherited from goal A
+  await rotateThen($, 0) // goal B at its limit: warned too
+  expect(compactions).toHaveLength(2)
+  expect(skips().filter(s => s?.startsWith('min-turns'))).toEqual([])
+  expect(toasts.filter(t => t.includes('maxRotations'))).toHaveLength(2)
+})
