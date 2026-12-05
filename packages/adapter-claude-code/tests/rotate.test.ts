@@ -257,3 +257,16 @@ test('a block that only looks like the verdict without its `: ` (another hook\'s
 
   expect((await $.classic.Stop(stopEvent)).block).toBe(`[${C}] run the integration suite before stopping`)
 })
+
+test('a handoff reply whose sections are all empty does not rotate', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+  fork.text = '## 2. Done so far\n\n## 5. Next steps\n'
+
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete(turnEnd)
+
+  expect(compactions).toHaveLength(0)
+})

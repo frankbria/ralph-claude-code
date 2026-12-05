@@ -136,7 +136,7 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
     const reply = await $.model.fork({ prompt: handoffPrompt(condition) })
     if (!reply.isAnswered) return { error: reply.reason }
     // A reply with none of the numbered sections carries nothing forward: no better than no reply.
-    return parseHandoff(reply.text).size > 0 ? { text: reply.text } : { error: 'the reply had none of the numbered sections' }
+    return [...parseHandoff(reply.text).values()].some(Boolean) ? { text: reply.text } : { error: 'the reply had none of the numbered sections' }
   } catch (err) {
     return { error: String(err) }
   }
