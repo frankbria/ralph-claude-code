@@ -2335,10 +2335,16 @@ EOF
                 # Reset session to prevent infinite retry with bad session ID
                 if echo "$error_msg" | grep -qi "tool.use.concurrency\|concurrency"; then
                     reset_session "tool_use_concurrency_error"
-                    log_status "WARN" "Session reset due to tool use concurrency error. Retrying with fresh session."
+                    log_status "WARN" "Session reset due to tool use concurrency error."
                 else
                     reset_session "api_error_is_error_true"
-                    log_status "WARN" "Session reset due to API error (is_error:true). Retrying with fresh session."
+                    log_status "WARN" "Session reset due to API error (is_error:true)."
+                fi
+
+                # This response was not analyzed. Discard progress from the previous loop.
+                rm -f "$RESPONSE_ANALYSIS_FILE"
+                if ! record_loop_result "$loop_count" 0 "true" 0; then
+                    return 3
                 fi
                 return 1
             fi
