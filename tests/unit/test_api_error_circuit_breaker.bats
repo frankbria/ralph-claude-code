@@ -104,3 +104,40 @@ init_tracked_fixture() {
     jq -e '.state == "OPEN" and .consecutive_same_error == 3 and .consecutive_no_progress == 0
            and .last_progress_loop == 3' "$CB_STATE_FILE"
 }
+
+@test "tracked live log writes do not count as project progress" {
+    init_tracked_fixture
+    printf 'tracked log\n' > "$LIVE_LOG_FILE"
+    git add -f -- "$LIVE_LOG_FILE"
+    git -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+        -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'track generated live log'
+    local n original
+    original=$(git hash-object "$LIVE_LOG_FILE")
+    for n in 1 2; do
+        run execute_claude_code "$n"
+        [ "$status" -eq 1 ]
+    done
+    run execute_claude_code 3
+    [ "$status" -eq 3 ]
+    jq -e '.state == "OPEN" and .consecutive_no_progress == 3' "$CB_STATE_FILE"
+    [ "$(git hash-object "$LIVE_LOG_FILE")" != "$original" ]
+}
+
+@test "fresh changes to staged content count before the initial commit" {
+    git -c core.hooksPath=/dev/null init -q
+    printf 'staged content\n' > tracked.txt
+    git add -- tracked.txt
+    init_circuit_breaker
+    export MOCK_WRITES=1
+    local n
+    for n in 1 2 3 4; do
+        run execute_claude_code "$n"
+        [ "$status" -eq 1 ]
+        jq -e --argjson n "$n" '.consecutive_no_progress == 0 and
+              .consecutive_same_error == $n and .last_progress_loop == $n' "$CB_STATE_FILE"
+    done
+    run execute_claude_code 5
+    [ "$status" -eq 3 ]
+    [ "$(grep -c '^fresh edit$' tracked.txt)" -eq 5 ]
+    jq -e '.state == "OPEN" and .consecutive_no_progress == 0 and .consecutive_same_error == 5' "$CB_STATE_FILE"
+}

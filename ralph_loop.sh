@@ -1877,12 +1877,24 @@ wrap_claude_command_for_sandbox() {
     return 0
 }
 
-# Fingerprint the net tracked changes relative to a fixed commit. Comparing
-# content (not just dirty paths) distinguishes new work from existing edits.
+# Fingerprint net tracked changes relative to a fixed commit or empty tree.
+# Do not mistake Ralph's own runtime writes for new project work.
 tracked_worktree_fingerprint() (
     set -o pipefail
-    git diff --no-ext-diff --no-textconv --no-color --no-renames --binary "$1" -- 2>/dev/null |
-        git hash-object --stdin 2>/dev/null
+    local root artifact parent relative
+    local -a pathspecs=(.)
+    root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+    root=$(cd -P -- "$root" && pwd -P) || return 1
+    for artifact in "$LIVE_LOG_FILE" "$LOG_DIR" "$PROGRESS_FILE"; do
+        parent=$(cd -P -- "$(dirname -- "$artifact")" 2>/dev/null && pwd -P) || continue
+        artifact="${parent%/}/${artifact##*/}"
+        if [[ "$artifact" == "${root%/}/"* ]]; then
+            relative=${artifact#"${root%/}/"}
+            pathspecs+=(":(exclude,literal)$relative")
+        fi
+    done
+    git -C "$root" diff --no-ext-diff --no-textconv --no-color --no-renames --binary \
+        "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null
 )
 
 # Main execution function
@@ -1894,9 +1906,15 @@ execute_claude_code() {
 
     # Fix #141: Capture git HEAD SHA at loop start to detect commits as progress
     # Store in file for access by progress detection after Claude execution
-    local loop_start_sha=""
+    local loop_start_sha="" tracked_base=""
     if command -v git &>/dev/null && git rev-parse --git-dir &>/dev/null 2>&1; then
-        loop_start_sha=$(git rev-parse HEAD 2>/dev/null || echo "")
+        loop_start_sha=$(git rev-parse --verify HEAD 2>/dev/null) || loop_start_sha=""
+        tracked_base="$loop_start_sha"
+        if [[ -z "$tracked_base" ]]; then
+            # An unborn branch may already have staged files. The fixed empty
+            # tree also lets us compare the snapshots if the first commit lands.
+            tracked_base=$(git hash-object -t tree --stdin </dev/null 2>/dev/null) || tracked_base=""
+        fi
     fi
     echo "$loop_start_sha" > "$RALPH_DIR/.loop_start_sha"
 
@@ -1976,8 +1994,8 @@ execute_claude_code() {
 
     # Capture the baseline just before invocation to exclude Ralph's setup.
     local tracked_before=""
-    if [[ -n "$loop_start_sha" ]]; then
-        tracked_before=$(tracked_worktree_fingerprint "$loop_start_sha") || tracked_before=""
+    if [[ -n "$tracked_base" ]]; then
+        tracked_before=$(tracked_worktree_fingerprint "$tracked_base") || tracked_before=""
     fi
 
     if [[ "$LIVE_OUTPUT" == "true" ]]; then
@@ -2320,7 +2338,7 @@ EOF
                 # needs a zero/nonzero signal; an error still counts as an error.
                 local tracked_after="" fresh_progress=0
                 if [[ -n "$tracked_before" ]] &&
-                    tracked_after=$(tracked_worktree_fingerprint "$loop_start_sha") &&
+                    tracked_after=$(tracked_worktree_fingerprint "$tracked_base") &&
                     [[ "$tracked_before" != "$tracked_after" ]]; then
                     fresh_progress=1
                 fi
