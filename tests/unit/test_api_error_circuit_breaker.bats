@@ -18,6 +18,9 @@ setup() {
     local fake_cli="$BATS_TEST_TMPDIR/fake-cli"
     cat > "$fake_cli" <<'MOCK'
 #!/bin/bash
+if [[ "${MOCK_WRITES:-0}" == 1 ]]; then
+    printf 'fresh edit\n' >> tracked.txt
+fi
 printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}'
 MOCK
     chmod +x "$fake_cli"
@@ -41,4 +44,63 @@ MOCK
     run execute_claude_code 3
     [ "$status" -eq 3 ]
     jq -e '.state == "OPEN" and .consecutive_same_error == 3 and .consecutive_no_progress == 3' "$CB_STATE_FILE"
+}
+
+
+init_tracked_fixture() {
+    git -c core.hooksPath=/dev/null init -q
+    printf 'base\n' > tracked.txt
+    git add -- tracked.txt
+    git -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+        -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
+    printf 'already dirty\n' >> tracked.txt
+    init_circuit_breaker
+}
+
+@test "fresh edits on an already dirty tracked file count, but five failed results still halt" {
+    init_tracked_fixture
+    export MOCK_WRITES=1
+    local n
+    for n in 1 2 3 4; do
+        run execute_claude_code "$n"
+        [ "$status" -eq 1 ]
+        jq -e --argjson n "$n" '.state == "CLOSED" and .consecutive_no_progress == 0 and
+              .consecutive_same_error == $n and .last_progress_loop == $n' "$CB_STATE_FILE"
+    done
+
+    run execute_claude_code 5
+    [ "$status" -eq 3 ]
+    [ "$(grep -c '^fresh edit$' tracked.txt)" -eq 5 ]
+    jq -e '.state == "OPEN" and .consecutive_no_progress == 0 and
+           .consecutive_same_error == 5 and .last_progress_loop == 5' "$CB_STATE_FILE"
+}
+
+@test "a dirty tracked file with no new edits still halts after three failures" {
+    init_tracked_fixture
+    local original n
+    original=$(git hash-object tracked.txt)
+    for n in 1 2; do
+        run execute_claude_code "$n"
+        [ "$status" -eq 1 ]
+    done
+    run execute_claude_code 3
+    [ "$status" -eq 3 ]
+    [ "$(git hash-object tracked.txt)" = "$original" ]
+    jq -e '.state == "OPEN" and .consecutive_no_progress == 3' "$CB_STATE_FILE"
+}
+
+@test "fresh edits cannot bypass the error cap while the breaker is half-open" {
+    init_tracked_fixture
+    CB_SAME_ERROR_THRESHOLD=3
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    run execute_claude_code 2
+    [ "$status" -eq 1 ]
+    jq -e '.state == "HALF_OPEN"' "$CB_STATE_FILE"
+
+    export MOCK_WRITES=1
+    run execute_claude_code 3
+    [ "$status" -eq 3 ]
+    jq -e '.state == "OPEN" and .consecutive_same_error == 3 and .consecutive_no_progress == 0
+           and .last_progress_loop == 3' "$CB_STATE_FILE"
 }

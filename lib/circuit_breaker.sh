@@ -287,6 +287,9 @@ record_loop_result() {
             if [[ $consecutive_permission_denials -ge $CB_PERMISSION_DENIAL_THRESHOLD ]]; then
                 new_state="$CB_STATE_OPEN"
                 reason="Permission denied in $consecutive_permission_denials consecutive loops - update ALLOWED_TOOLS in .ralphrc"
+            elif [[ $consecutive_same_error -ge $CB_SAME_ERROR_THRESHOLD ]]; then
+                new_state="$CB_STATE_OPEN"
+                reason="Same error repeated in $consecutive_same_error consecutive loops"
             elif [[ "$has_progress" == "true" ]]; then
                 new_state="$CB_STATE_CLOSED"
                 reason="Progress detected, circuit recovered"

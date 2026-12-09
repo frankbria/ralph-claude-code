@@ -1877,6 +1877,14 @@ wrap_claude_command_for_sandbox() {
     return 0
 }
 
+# Fingerprint the net tracked changes relative to a fixed commit. Comparing
+# content (not just dirty paths) distinguishes new work from existing edits.
+tracked_worktree_fingerprint() (
+    set -o pipefail
+    git diff --no-ext-diff --no-textconv --no-color --no-renames --binary "$1" -- 2>/dev/null |
+        git hash-object --stdin 2>/dev/null
+)
+
 # Main execution function
 execute_claude_code() {
     local timestamp=$(date '+%Y-%m-%d_%H-%M-%S')
@@ -1965,6 +1973,12 @@ execute_claude_code() {
 
     # Initialize live.log for this execution
     echo -e "\n\n=== Loop #$loop_count - $(date '+%Y-%m-%d %H:%M:%S') ===" > "$LIVE_LOG_FILE"
+
+    # Capture the baseline just before invocation to exclude Ralph's setup.
+    local tracked_before=""
+    if [[ -n "$loop_start_sha" ]]; then
+        tracked_before=$(tracked_worktree_fingerprint "$loop_start_sha") || tracked_before=""
+    fi
 
     if [[ "$LIVE_OUTPUT" == "true" ]]; then
         # LIVE MODE: Show streaming output in real-time using stream-json + jq
@@ -2302,6 +2316,14 @@ EOF
             local json_is_error
             json_is_error=$(jq -r '.is_error // false' "$output_file" 2>/dev/null || echo "false")
             if [[ "$json_is_error" == "true" ]]; then
+                # Record only fresh tracked edits as progress. The breaker only
+                # needs a zero/nonzero signal; an error still counts as an error.
+                local tracked_after="" fresh_progress=0
+                if [[ -n "$tracked_before" ]] &&
+                    tracked_after=$(tracked_worktree_fingerprint "$loop_start_sha") &&
+                    [[ "$tracked_before" != "$tracked_after" ]]; then
+                    fresh_progress=1
+                fi
                 local error_msg
                 error_msg=$(jq -r '.result // "unknown API error"' "$output_file" 2>/dev/null || echo "unknown API error")
                 log_status "ERROR" "❌ Claude CLI returned is_error:true despite exit code 0: $error_msg"
@@ -2316,9 +2338,9 @@ EOF
                     log_status "WARN" "Session reset due to API error (is_error:true)."
                 fi
 
-                # This response was not analyzed. Discard progress from the previous loop.
+                # This response was not analyzed. Discard stale response metadata.
                 rm -f "$RESPONSE_ANALYSIS_FILE"
-                if ! record_loop_result "$loop_count" 0 "true" 0; then
+                if ! record_loop_result "$loop_count" "$fresh_progress" "true" 0; then
                     return 3
                 fi
                 return 1
