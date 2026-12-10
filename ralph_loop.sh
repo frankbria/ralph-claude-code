@@ -1877,11 +1877,11 @@ wrap_claude_command_for_sandbox() {
     return 0
 }
 
-# Fingerprint net tracked changes relative to a fixed commit or empty tree.
+# Fingerprint the tracked worktree and index against a fixed commit or empty tree.
 # Do not mistake Ralph's own runtime writes for new project work.
 tracked_worktree_fingerprint() (
     set -o pipefail
-    local root artifact parent relative
+    local root artifact parent relative worktree_hash index_hash
     local -a pathspecs=(.)
     root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
     root=$(cd -P -- "$root" && pwd -P) || return 1
@@ -1893,8 +1893,11 @@ tracked_worktree_fingerprint() (
             pathspecs+=(":(exclude,literal)$relative")
         fi
     done
-    git -C "$root" diff --no-ext-diff --no-textconv --no-color --no-renames --binary \
-        "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null
+    worktree_hash=$(git -C "$root" diff --no-ext-diff --no-textconv --no-color --no-renames --binary \
+        "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
+    index_hash=$(git -C "$root" diff --cached --no-ext-diff --no-textconv --no-color --no-renames --binary \
+        "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
+    printf '%s:%s\n' "$worktree_hash" "$index_hash"
 )
 
 # Main execution function
@@ -2241,33 +2244,12 @@ execute_claude_code() {
         CLAUDE_CHILD_PID=$claude_pid
         local progress_counter=0
 
-        # Early failure detection: if the command doesn't exist or fails immediately,
-        # the backgrounded process dies before the monitoring loop starts (Issue #97)
+        # Preserve diagnostics for immediate nonzero exits (Issue #97), but
+        # a child can finish successfully before monitoring starts.
+        local exited_before_monitoring=false
         sleep 1
-        if ! kill -0 $claude_pid 2>/dev/null; then
-            wait $claude_pid 2>/dev/null
-            local early_exit=$?
-            local early_output=""
-            if [[ -f "$output_file" && -s "$output_file" ]]; then
-                early_output=$(tail -5 "$output_file" 2>/dev/null)
-            fi
-            log_status "ERROR" "❌ Claude Code process exited immediately (exit code: $early_exit)"
-            if [[ -n "$early_output" ]]; then
-                log_status "ERROR" "Output: $early_output"
-            fi
-            echo ""
-            echo -e "${RED}Claude Code failed to start.${NC}"
-            echo ""
-            echo -e "${YELLOW}Possible causes:${NC}"
-            echo "  - '${CLAUDE_CODE_CMD}' command not found or not executable"
-            echo "  - Claude Code CLI not installed"
-            echo "  - Authentication or configuration issue"
-            echo ""
-            echo -e "${YELLOW}To fix:${NC}"
-            echo "  1. Verify Claude Code works: ${CLAUDE_CODE_CMD} --version"
-            echo "  2. Or set a different command in .ralphrc: CLAUDE_CODE_CMD=\"npx @anthropic-ai/claude-code\""
-            echo ""
-            return 1
+        if ! kill -0 "$claude_pid" 2>/dev/null; then
+            exited_before_monitoring=true
         fi
 
         # Show progress while Claude Code is running
@@ -2311,10 +2293,32 @@ EOF
             sleep 10
         done
 
-        # Wait for the process to finish and get exit code
-        wait $claude_pid
-        exit_code=$?
+        # Reap once and let both fast and slow results reach shared handling.
+        exit_code=0
+        wait "$claude_pid" || exit_code=$?
         CLAUDE_CHILD_PID=""
+        if [[ "$exited_before_monitoring" == "true" && "$exit_code" -ne 0 ]]; then
+            local early_output=""
+            if [[ -f "$output_file" && -s "$output_file" ]]; then
+                early_output=$(tail -5 "$output_file" 2>/dev/null)
+            fi
+            log_status "ERROR" "❌ Claude Code process exited immediately (exit code: $exit_code)"
+            if [[ -n "$early_output" ]]; then
+                log_status "ERROR" "Output: $early_output"
+            fi
+            echo ""
+            echo -e "${RED}Claude Code failed to start.${NC}"
+            echo ""
+            echo -e "${YELLOW}Possible causes:${NC}"
+            echo "  - '${CLAUDE_CODE_CMD}' command not found or not executable"
+            echo "  - Claude Code CLI not installed"
+            echo "  - Authentication or configuration issue"
+            echo ""
+            echo -e "${YELLOW}To fix:${NC}"
+            echo "  1. Verify Claude Code works: ${CLAUDE_CODE_CMD} --version"
+            echo "  2. Or set a different command in .ralphrc: CLAUDE_CODE_CMD=\"npx @anthropic-ai/claude-code\""
+            echo ""
+        fi
     fi
 
     # Issue #75: pull changed files back from the cloud sandbox BEFORE the

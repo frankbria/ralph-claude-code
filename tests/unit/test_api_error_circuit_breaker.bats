@@ -21,7 +21,14 @@ setup() {
 if [[ "${MOCK_WRITES:-0}" == 1 ]]; then
     printf 'fresh edit\n' >> tracked.txt
 fi
-printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}'
+if [[ "${MOCK_STAGES:-0}" == 1 ]]; then
+    git add -- tracked.txt
+fi
+case "${MOCK_RESULT:-api_error}" in
+    success) printf '%s\n' '{"type":"result","is_error":false,"result":"A successful turn"}' ;;
+    launch_failure) printf '%s\n' 'fixture: executable unavailable' >&2; exit 127 ;;
+    *) printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}' ;;
+esac
 MOCK
     chmod +x "$fake_cli"
     CLAUDE_CODE_CMD="$fake_cli"
@@ -140,4 +147,46 @@ init_tracked_fixture() {
     [ "$status" -eq 3 ]
     [ "$(grep -c '^fresh edit$' tracked.txt)" -eq 5 ]
     jq -e '.state == "OPEN" and .consecutive_no_progress == 0 and .consecutive_same_error == 5' "$CB_STATE_FILE"
+}
+
+@test "staging existing tracked edits counts only on the iteration that stages them" {
+    init_tracked_fixture
+    export MOCK_STAGES=1
+    local worktree
+    worktree=$(git hash-object tracked.txt)
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    jq -e '.consecutive_no_progress == 0 and .consecutive_same_error == 1 and .last_progress_loop == 1' "$CB_STATE_FILE"
+    [ "$(git hash-object tracked.txt)" = "$worktree" ]
+    ! git diff --cached --quiet -- tracked.txt
+
+    run execute_claude_code 2
+    [ "$status" -eq 1 ]
+    jq -e '.consecutive_no_progress == 1 and .consecutive_same_error == 2 and .last_progress_loop == 1' "$CB_STATE_FILE"
+}
+
+@test "a fast successful background CLI result is analyzed" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    export MOCK_RESULT=success
+    run execute_claude_code 1
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Analyzing Claude Code response"* ]]
+    [[ "$output" != *"Claude Code failed to start"* ]]
+}
+
+@test "a fast nonzero background launch failure retains diagnostics and clears the child PID" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    export MOCK_RESULT=launch_failure
+    check_launch_failure() {
+        local rc=0
+        execute_claude_code 1 || rc=$?
+        [ "$rc" -eq 1 ] && [ -z "$CLAUDE_CHILD_PID" ]
+    }
+    run check_launch_failure
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Claude Code failed to start"* ]]
+    [[ "$output" == *"fixture: executable unavailable"* ]]
+    jq -e '.status == "failed"' "$PROGRESS_FILE"
 }
