@@ -281,6 +281,7 @@ EOF
     jq -e '.state == "OPEN" and .consecutive_same_error == 3 and .consecutive_no_progress == 3' \
         .ralph/.circuit_breaker_state
     [[ "$output" != *"Claude Code failed to start"* ]]
+    cmp "$MOCK_DIR/responses/default.out" .ralph/live.log
 }
 
 # =============================================================================

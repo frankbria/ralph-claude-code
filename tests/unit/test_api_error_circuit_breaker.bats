@@ -24,6 +24,10 @@ fi
 if [[ "${MOCK_STAGES:-0}" == 1 ]]; then
     git add -- tracked.txt
 fi
+if [[ "${MOCK_COMMITS:-0}" == 1 ]]; then
+    git -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+        -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'mock commit' || exit 1
+fi
 case "${MOCK_RESULT:-api_error}" in
     success) printf '%s\n' '{"type":"result","is_error":false,"result":"A successful turn"}' ;;
     launch_failure) printf '%s\n' 'fixture: executable unavailable' >&2; exit 127 ;;
@@ -165,7 +169,45 @@ init_tracked_fixture() {
     jq -e '.consecutive_no_progress == 1 and .consecutive_same_error == 2 and .last_progress_loop == 1' "$CB_STATE_FILE"
 }
 
-@test "a fast successful background CLI result is analyzed" {
+@test "committing an already-staged project edit counts as fresh progress only once" {
+    init_tracked_fixture
+    git add -- tracked.txt
+    local before i
+    before=$(git rev-parse HEAD)
+    for i in 1 2; do
+        run execute_claude_code "$i"
+        [ "$status" -eq 1 ]
+    done
+    export MOCK_COMMITS=1
+    run execute_claude_code 3
+    [ "$(git rev-parse HEAD)" != "$before" ]
+    [ "$status" -eq 1 ]
+    jq -e '.state != "OPEN" and .consecutive_no_progress == 0 and
+           .consecutive_same_error == 3 and .last_progress_loop == 3' "$CB_STATE_FILE"
+
+    unset MOCK_COMMITS
+    run execute_claude_code 4
+    [ "$status" -eq 1 ]
+    jq -e '.consecutive_no_progress == 1 and .consecutive_same_error == 4 and .last_progress_loop == 3' "$CB_STATE_FILE"
+    run execute_claude_code 5
+    [ "$status" -eq 3 ]
+    jq -e '.state == "OPEN" and .consecutive_same_error == 5' "$CB_STATE_FILE"
+}
+
+@test "a commit containing only a tracked runtime log is not project progress" {
+    init_tracked_fixture
+    printf 'runtime only\n' > "$LIVE_LOG_FILE"
+    git add -f -- "$LIVE_LOG_FILE"
+    local before
+    before=$(git rev-parse HEAD)
+    export MOCK_COMMITS=1
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    [ "$(git rev-parse HEAD)" != "$before" ]
+    jq -e '.consecutive_no_progress == 1 and .last_progress_loop == 0' "$CB_STATE_FILE"
+}
+
+@test "a fast successful background CLI result is analyzed and visible to the monitor" {
     init_circuit_breaker
     LIVE_OUTPUT=false
     export MOCK_RESULT=success
@@ -173,6 +215,7 @@ init_tracked_fixture() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"Analyzing Claude Code response"* ]]
     [[ "$output" != *"Claude Code failed to start"* ]]
+    jq -e '.result == "A successful turn"' "$LIVE_LOG_FILE"
 }
 
 @test "a fast nonzero background launch failure retains diagnostics and clears the child PID" {

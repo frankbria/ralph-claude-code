@@ -1877,11 +1877,11 @@ wrap_claude_command_for_sandbox() {
     return 0
 }
 
-# Fingerprint the tracked worktree and index against a fixed commit or empty tree.
+# Snapshot tracked worktree, index, and committed progress against a fixed tree.
 # Do not mistake Ralph's own runtime writes for new project work.
 tracked_worktree_fingerprint() (
     set -o pipefail
-    local root artifact parent relative worktree_hash index_hash
+    local root artifact parent relative worktree_hash index_hash head committed_progress=0
     local -a pathspecs=(.)
     root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
     root=$(cd -P -- "$root" && pwd -P) || return 1
@@ -1897,7 +1897,18 @@ tracked_worktree_fingerprint() (
         "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
     index_hash=$(git -C "$root" diff --cached --no-ext-diff --no-textconv --no-color --no-renames --binary \
         "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
-    printf '%s:%s\n' "$worktree_hash" "$index_hash"
+    # A commit can consume previously staged changes without changing either
+    # of the net diffs above. Check the committed paths separately, applying
+    # the same runtime-file exclusions and ignoring empty commits.
+    if head=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null) &&
+       [[ "$head" != "$1" ]]; then
+        git -C "$root" diff --quiet --no-ext-diff --no-textconv \
+            "$1" "$head" -- "${pathspecs[@]}" 2>/dev/null || {
+            [[ "$?" -eq 1 ]] || return 1
+            committed_progress=1
+        }
+    fi
+    printf '%s:%s:%s\n' "$worktree_hash" "$index_hash" "$committed_progress"
 )
 
 # Main execution function
@@ -2297,6 +2308,11 @@ EOF
         exit_code=0
         wait "$claude_pid" || exit_code=$?
         CLAUDE_CHILD_PID=""
+        # Fast results may skip monitoring; slow results may write a final
+        # chunk after the last poll. Always publish the final captured output.
+        if [[ -s "$output_file" ]]; then
+            cp "$output_file" "$LIVE_LOG_FILE" 2>/dev/null || true
+        fi
         if [[ "$exited_before_monitoring" == "true" && "$exit_code" -ne 0 ]]; then
             local early_output=""
             if [[ -f "$output_file" && -s "$output_file" ]]; then
