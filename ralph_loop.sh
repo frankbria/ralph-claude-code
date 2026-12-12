@@ -1881,7 +1881,10 @@ wrap_claude_command_for_sandbox() {
 # Do not mistake Ralph's own runtime writes for new project work.
 tracked_worktree_fingerprint() (
     set -o pipefail
-    local root artifact parent relative worktree_hash index_hash head committed_progress=0
+    local root artifact parent relative worktree_hash index_hash submodule_hash head committed_progress=0
+    local -a diff_opts=(--no-ext-diff --no-textconv --no-color --no-renames --binary --submodule=short)
+    local empty_hash meta child child_worktree child_index
+    local -a runtime_paths=() child_paths=(.)
     local -a pathspecs=(.)
     root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
     root=$(cd -P -- "$root" && pwd -P) || return 1
@@ -1891,24 +1894,53 @@ tracked_worktree_fingerprint() (
         if [[ "$artifact" == "${root%/}/"* ]]; then
             relative=${artifact#"${root%/}/"}
             pathspecs+=(":(exclude,literal)$relative")
+            runtime_paths+=("$relative")
         fi
     done
-    worktree_hash=$(git -C "$root" diff --no-ext-diff --no-textconv --no-color --no-renames --binary \
+    worktree_hash=$(git -C "$root" diff "${diff_opts[@]}" --ignore-submodules=dirty \
         "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
-    index_hash=$(git -C "$root" diff --cached --no-ext-diff --no-textconv --no-color --no-renames --binary \
+    index_hash=$(git -C "$root" diff --cached "${diff_opts[@]}" --ignore-submodules=dirty \
         "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
+    # The parent diff records a dirty gitlink, not the tracked edits behind
+    # it. Inspect changed, initialized children directly (not recursively).
+    # Inlining Git's submodule diff would lose the no-textconv/no-ext-diff
+    # flags on its child commands.
+    empty_hash=$(git -C "$root" hash-object --stdin </dev/null 2>/dev/null) || return 1
+    submodule_hash=$(
+        git -C "$root" diff --raw -z --no-renames --ignore-submodules=untracked \
+            "$1" -- "${pathspecs[@]}" 2>/dev/null |
+        while IFS= read -r -d '' meta && IFS= read -r -d '' relative; do
+            [[ "$meta" == :160000\ * || "$meta" == :??????\ 160000\ * ]] || continue
+            child="$root/$relative"
+            [[ -e "$child/.git" ]] || continue
+            [[ "$(git -C "$child" rev-parse --show-toplevel 2>/dev/null)" == "$child" ]] || continue
+            child_paths=(.)
+            for artifact in "${runtime_paths[@]}"; do
+                if [[ "$artifact" == "$relative/"* ]]; then
+                    child_paths+=(":(exclude,literal)${artifact#"$relative/"}")
+                fi
+            done
+            child_worktree=$(git -C "$child" diff "${diff_opts[@]}" --ignore-submodules=dirty \
+                HEAD -- "${child_paths[@]}" 2>/dev/null | git -C "$root" hash-object --stdin) || exit 1
+            child_index=$(git -C "$child" diff --cached "${diff_opts[@]}" --ignore-submodules=dirty \
+                HEAD -- "${child_paths[@]}" 2>/dev/null | git -C "$root" hash-object --stdin) || exit 1
+            if [[ "$child_worktree" != "$empty_hash" || "$child_index" != "$empty_hash" ]]; then
+                printf '%s\0%s\0%s\0' "$relative" "$child_worktree" "$child_index"
+            fi
+        done | git -C "$root" hash-object --stdin 2>/dev/null
+    ) || return 1
     # A commit can consume previously staged changes without changing either
     # of the net diffs above. Check the committed paths separately, applying
     # the same runtime-file exclusions and ignoring empty commits.
     if head=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null) &&
        [[ "$head" != "$1" ]]; then
-        git -C "$root" diff --quiet --no-ext-diff --no-textconv \
+        git -C "$root" diff --quiet --no-ext-diff --no-textconv --ignore-submodules=dirty \
             "$1" "$head" -- "${pathspecs[@]}" 2>/dev/null || {
             [[ "$?" -eq 1 ]] || return 1
             committed_progress=1
         }
     fi
-    printf '%s:%s:%s\n' "$worktree_hash" "$index_hash" "$committed_progress"
+    printf '%s:%s:%s:%s\n' "$worktree_hash" "$index_hash" "$submodule_hash" "$committed_progress"
 )
 
 # Main execution function

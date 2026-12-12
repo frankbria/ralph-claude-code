@@ -20,7 +20,7 @@ CB_HISTORY_FILE="$RALPH_DIR/.circuit_breaker_history"
 # Configurable thresholds - override via environment variables:
 # Example: CB_NO_PROGRESS_THRESHOLD=10 ralph --monitor
 CB_NO_PROGRESS_THRESHOLD=${CB_NO_PROGRESS_THRESHOLD:-3}        # Open circuit after N loops with no progress
-CB_SAME_ERROR_THRESHOLD=${CB_SAME_ERROR_THRESHOLD:-5}          # Open circuit after N loops with same error
+CB_SAME_ERROR_THRESHOLD=${CB_SAME_ERROR_THRESHOLD:-5}          # Open circuit after N consecutive turns with errors (legacy setting name)
 CB_OUTPUT_DECLINE_THRESHOLD=${CB_OUTPUT_DECLINE_THRESHOLD:-70} # Open circuit if output declines by >70%
 CB_PERMISSION_DENIAL_THRESHOLD=${CB_PERMISSION_DENIAL_THRESHOLD:-2}  # Open circuit after N loops with permission denials (Issue #101)
 CB_COOLDOWN_MINUTES=${CB_COOLDOWN_MINUTES:-30}                      # Minutes before OPEN → HALF_OPEN auto-recovery (Issue #160)
@@ -250,7 +250,7 @@ record_loop_result() {
         consecutive_no_progress=$((consecutive_no_progress + 1))
     fi
 
-    # Detect same error repetition
+    # Count consecutive error-bearing turns, regardless of error text.
     if [[ "$has_errors" == "true" ]]; then
         consecutive_same_error=$((consecutive_same_error + 1))
     else
@@ -274,7 +274,7 @@ record_loop_result() {
                 reason="No progress detected in $consecutive_no_progress consecutive loops"
             elif [[ $consecutive_same_error -ge $CB_SAME_ERROR_THRESHOLD ]]; then
                 new_state="$CB_STATE_OPEN"
-                reason="Same error repeated in $consecutive_same_error consecutive loops"
+                reason="Errors detected in $consecutive_same_error consecutive loops"
             elif [[ $consecutive_no_progress -ge 2 ]]; then
                 new_state="$CB_STATE_HALF_OPEN"
                 reason="Monitoring: $consecutive_no_progress loops without progress"
@@ -289,7 +289,7 @@ record_loop_result() {
                 reason="Permission denied in $consecutive_permission_denials consecutive loops - update ALLOWED_TOOLS in .ralphrc"
             elif [[ $consecutive_same_error -ge $CB_SAME_ERROR_THRESHOLD ]]; then
                 new_state="$CB_STATE_OPEN"
-                reason="Same error repeated in $consecutive_same_error consecutive loops"
+                reason="Errors detected in $consecutive_same_error consecutive loops"
             elif [[ "$has_progress" == "true" ]]; then
                 new_state="$CB_STATE_CLOSED"
                 reason="Progress detected, circuit recovered"

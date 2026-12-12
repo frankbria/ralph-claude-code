@@ -28,10 +28,16 @@ if [[ "${MOCK_COMMITS:-0}" == 1 ]]; then
     git -c core.hooksPath=/dev/null -c commit.gpgSign=false \
         -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'mock commit' || exit 1
 fi
+if [[ "${MOCK_SUBMODULE_EDIT:-0}" == 1 ]]; then
+    printf 'new child edit\n' >> deps/child/tracked.txt
+fi
+if [[ "${MOCK_SUBMODULE_NOISE:-0}" == 1 ]]; then
+    printf 'untracked child noise\n' >> deps/child/untracked.txt
+fi
 case "${MOCK_RESULT:-api_error}" in
     success) printf '%s\n' '{"type":"result","is_error":false,"result":"A successful turn"}' ;;
     launch_failure) printf '%s\n' 'fixture: executable unavailable' >&2; exit 127 ;;
-    *) printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}' ;;
+    *) printf '{"type":"result","is_error":true,"result":"%s"}\n' "${MOCK_ERROR_TEXT:-Prompt is too long}" ;;
 esac
 MOCK
     chmod +x "$fake_cli"
@@ -232,4 +238,73 @@ init_tracked_fixture() {
     [[ "$output" == *"Claude Code failed to start"* ]]
     [[ "$output" == *"fixture: executable unavailable"* ]]
     jq -e '.status == "failed"' "$PROGRESS_FILE"
+}
+
+init_submodule_fixture() {
+    local child="$BATS_TEST_TMPDIR/child-source"
+    git init -q "$child"
+    printf 'child base\n' > "$child/tracked.txt"
+    git -C "$child" add -- tracked.txt
+    git -C "$child" -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+        -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm child-base
+    init_tracked_fixture
+    git -c protocol.file.allow=always submodule add -q "$child" deps/child
+    git -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+        -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm add-child
+}
+
+@test "another tracked edit in an already-dirty submodule counts once" {
+    init_submodule_fixture
+    printf 'old child edit\n' >> deps/child/tracked.txt
+    export MOCK_SUBMODULE_EDIT=1
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    jq -e '.consecutive_no_progress == 0 and .last_progress_loop == 1' "$CB_STATE_FILE"
+    unset MOCK_SUBMODULE_EDIT
+    run execute_claude_code 2
+    [ "$status" -eq 1 ]
+    jq -e '.consecutive_no_progress == 1 and .last_progress_loop == 1' "$CB_STATE_FILE"
+}
+
+@test "untracked-only submodule noise does not count as progress" {
+    init_submodule_fixture
+    export MOCK_SUBMODULE_NOISE=1
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    [ -s deps/child/untracked.txt ]
+    jq -e '.consecutive_no_progress == 1 and .last_progress_loop == 0' "$CB_STATE_FILE"
+}
+
+@test "tracked runtime output inside a submodule is not project progress" {
+    init_submodule_fixture
+    LIVE_LOG_FILE=deps/child/runtime.log
+    LIVE_OUTPUT=false
+    printf 'old runtime output\n' > "$LIVE_LOG_FILE"
+    git -C deps/child add -- runtime.log
+    git -C deps/child -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+        -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm track-runtime
+    git add -- deps/child
+    git -c core.hooksPath=/dev/null -c commit.gpgSign=false \
+        -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm update-child
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    grep -q 'Prompt is too long' "$LIVE_LOG_FILE"
+    jq -e '.consecutive_no_progress == 1 and .last_progress_loop == 0' "$CB_STATE_FILE"
+}
+
+@test "different API errors still hit the consecutive failure cap despite fresh progress" {
+    init_tracked_fixture
+    export MOCK_WRITES=1
+    local n
+    for n in 1 2 3 4; do
+        export MOCK_ERROR_TEXT="fixture failure $n"
+        run execute_claude_code "$n"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"fixture failure $n"* ]]
+    done
+    export MOCK_ERROR_TEXT="fixture failure 5"
+    run execute_claude_code 5
+    [ "$status" -eq 3 ]
+    jq -e '.state == "OPEN" and .consecutive_same_error == 5 and
+           .consecutive_no_progress == 0 and .reason == "Errors detected in 5 consecutive loops"' "$CB_STATE_FILE"
 }
