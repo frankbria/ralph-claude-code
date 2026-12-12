@@ -124,9 +124,8 @@ if [[ -f "$MOCK_DIR/effects/${n}.sh" ]]; then
     bash "$MOCK_DIR/effects/${n}.sh" >/dev/null 2>&1
 fi
 
-# ralph_loop.sh treats any process that exits within ~1s as an immediate
-# startup failure (Issue #97 early-failure detection), so the mock must take
-# realistically long. Override per call with responses/N.sleep.
+# Exercise background progress monitoring by default. Override per call
+# with responses/N.sleep to simulate immediate results or slower responses.
 if [[ -f "$MOCK_DIR/responses/${n}.sleep" ]]; then
     sleep "$(cat "$MOCK_DIR/responses/${n}.sleep")"
 else

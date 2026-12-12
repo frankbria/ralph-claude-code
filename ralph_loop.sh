@@ -1877,6 +1877,72 @@ wrap_claude_command_for_sandbox() {
     return 0
 }
 
+# Snapshot tracked worktree, index, and committed progress against a fixed tree.
+# Do not mistake Ralph's own runtime writes for new project work.
+tracked_worktree_fingerprint() (
+    set -o pipefail
+    local root artifact parent relative worktree_hash index_hash submodule_hash head committed_progress=0
+    local -a diff_opts=(--no-ext-diff --no-textconv --no-color --no-renames --binary --submodule=short)
+    local empty_hash meta child child_worktree child_index
+    local -a runtime_paths=() child_paths=(.)
+    local -a pathspecs=(.)
+    root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
+    root=$(cd -P -- "$root" && pwd -P) || return 1
+    for artifact in "$LIVE_LOG_FILE" "$LOG_DIR" "$PROGRESS_FILE"; do
+        parent=$(cd -P -- "$(dirname -- "$artifact")" 2>/dev/null && pwd -P) || continue
+        artifact="${parent%/}/${artifact##*/}"
+        if [[ "$artifact" == "${root%/}/"* ]]; then
+            relative=${artifact#"${root%/}/"}
+            pathspecs+=(":(exclude,literal)$relative")
+            runtime_paths+=("$relative")
+        fi
+    done
+    worktree_hash=$(git -C "$root" diff "${diff_opts[@]}" --ignore-submodules=dirty \
+        "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
+    index_hash=$(git -C "$root" diff --cached "${diff_opts[@]}" --ignore-submodules=dirty \
+        "$1" -- "${pathspecs[@]}" 2>/dev/null | git -C "$root" hash-object --stdin 2>/dev/null) || return 1
+    # The parent diff records a dirty gitlink, not the tracked edits behind
+    # it. Inspect changed, initialized children directly (not recursively).
+    # Inlining Git's submodule diff would lose the no-textconv/no-ext-diff
+    # flags on its child commands.
+    empty_hash=$(git -C "$root" hash-object --stdin </dev/null 2>/dev/null) || return 1
+    submodule_hash=$(
+        git -C "$root" diff --raw -z --no-renames --ignore-submodules=untracked \
+            "$1" -- "${pathspecs[@]}" 2>/dev/null |
+        while IFS= read -r -d '' meta && IFS= read -r -d '' relative; do
+            [[ "$meta" == :160000\ * || "$meta" == :??????\ 160000\ * ]] || continue
+            child="$root/$relative"
+            [[ -e "$child/.git" ]] || continue
+            [[ "$(git -C "$child" rev-parse --show-toplevel 2>/dev/null)" == "$child" ]] || continue
+            child_paths=(.)
+            for artifact in "${runtime_paths[@]}"; do
+                if [[ "$artifact" == "$relative/"* ]]; then
+                    child_paths+=(":(exclude,literal)${artifact#"$relative/"}")
+                fi
+            done
+            child_worktree=$(git -C "$child" diff "${diff_opts[@]}" --ignore-submodules=dirty \
+                HEAD -- "${child_paths[@]}" 2>/dev/null | git -C "$root" hash-object --stdin) || exit 1
+            child_index=$(git -C "$child" diff --cached "${diff_opts[@]}" --ignore-submodules=dirty \
+                HEAD -- "${child_paths[@]}" 2>/dev/null | git -C "$root" hash-object --stdin) || exit 1
+            if [[ "$child_worktree" != "$empty_hash" || "$child_index" != "$empty_hash" ]]; then
+                printf '%s\0%s\0%s\0' "$relative" "$child_worktree" "$child_index"
+            fi
+        done | git -C "$root" hash-object --stdin 2>/dev/null
+    ) || return 1
+    # A commit can consume previously staged changes without changing either
+    # of the net diffs above. Check the committed paths separately, applying
+    # the same runtime-file exclusions and ignoring empty commits.
+    if head=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null) &&
+       [[ "$head" != "$1" ]]; then
+        git -C "$root" diff --quiet --no-ext-diff --no-textconv --ignore-submodules=dirty \
+            "$1" "$head" -- "${pathspecs[@]}" 2>/dev/null || {
+            [[ "$?" -eq 1 ]] || return 1
+            committed_progress=1
+        }
+    fi
+    printf '%s:%s:%s:%s\n' "$worktree_hash" "$index_hash" "$submodule_hash" "$committed_progress"
+)
+
 # Main execution function
 execute_claude_code() {
     local timestamp=$(date '+%Y-%m-%d_%H-%M-%S')
@@ -1886,9 +1952,15 @@ execute_claude_code() {
 
     # Fix #141: Capture git HEAD SHA at loop start to detect commits as progress
     # Store in file for access by progress detection after Claude execution
-    local loop_start_sha=""
+    local loop_start_sha="" tracked_base=""
     if command -v git &>/dev/null && git rev-parse --git-dir &>/dev/null 2>&1; then
-        loop_start_sha=$(git rev-parse HEAD 2>/dev/null || echo "")
+        loop_start_sha=$(git rev-parse --verify HEAD 2>/dev/null) || loop_start_sha=""
+        tracked_base="$loop_start_sha"
+        if [[ -z "$tracked_base" ]]; then
+            # An unborn branch may already have staged files. The fixed empty
+            # tree also lets us compare the snapshots if the first commit lands.
+            tracked_base=$(git hash-object -t tree --stdin </dev/null 2>/dev/null) || tracked_base=""
+        fi
     fi
     echo "$loop_start_sha" > "$RALPH_DIR/.loop_start_sha"
 
@@ -1965,6 +2037,12 @@ execute_claude_code() {
 
     # Initialize live.log for this execution
     echo -e "\n\n=== Loop #$loop_count - $(date '+%Y-%m-%d %H:%M:%S') ===" > "$LIVE_LOG_FILE"
+
+    # Capture the baseline just before invocation to exclude Ralph's setup.
+    local tracked_before=""
+    if [[ -n "$tracked_base" ]]; then
+        tracked_before=$(tracked_worktree_fingerprint "$tracked_base") || tracked_before=""
+    fi
 
     if [[ "$LIVE_OUTPUT" == "true" ]]; then
         # LIVE MODE: Show streaming output in real-time using stream-json + jq
@@ -2209,33 +2287,12 @@ execute_claude_code() {
         CLAUDE_CHILD_PID=$claude_pid
         local progress_counter=0
 
-        # Early failure detection: if the command doesn't exist or fails immediately,
-        # the backgrounded process dies before the monitoring loop starts (Issue #97)
+        # Preserve diagnostics for immediate nonzero exits (Issue #97), but
+        # a child can finish successfully before monitoring starts.
+        local exited_before_monitoring=false
         sleep 1
-        if ! kill -0 $claude_pid 2>/dev/null; then
-            wait $claude_pid 2>/dev/null
-            local early_exit=$?
-            local early_output=""
-            if [[ -f "$output_file" && -s "$output_file" ]]; then
-                early_output=$(tail -5 "$output_file" 2>/dev/null)
-            fi
-            log_status "ERROR" "❌ Claude Code process exited immediately (exit code: $early_exit)"
-            if [[ -n "$early_output" ]]; then
-                log_status "ERROR" "Output: $early_output"
-            fi
-            echo ""
-            echo -e "${RED}Claude Code failed to start.${NC}"
-            echo ""
-            echo -e "${YELLOW}Possible causes:${NC}"
-            echo "  - '${CLAUDE_CODE_CMD}' command not found or not executable"
-            echo "  - Claude Code CLI not installed"
-            echo "  - Authentication or configuration issue"
-            echo ""
-            echo -e "${YELLOW}To fix:${NC}"
-            echo "  1. Verify Claude Code works: ${CLAUDE_CODE_CMD} --version"
-            echo "  2. Or set a different command in .ralphrc: CLAUDE_CODE_CMD=\"npx @anthropic-ai/claude-code\""
-            echo ""
-            return 1
+        if ! kill -0 "$claude_pid" 2>/dev/null; then
+            exited_before_monitoring=true
         fi
 
         # Show progress while Claude Code is running
@@ -2279,10 +2336,37 @@ EOF
             sleep 10
         done
 
-        # Wait for the process to finish and get exit code
-        wait $claude_pid
-        exit_code=$?
+        # Reap once and let both fast and slow results reach shared handling.
+        exit_code=0
+        wait "$claude_pid" || exit_code=$?
         CLAUDE_CHILD_PID=""
+        # Fast results may skip monitoring; slow results may write a final
+        # chunk after the last poll. Always publish the final captured output.
+        if [[ -s "$output_file" ]]; then
+            cp "$output_file" "$LIVE_LOG_FILE" 2>/dev/null || true
+        fi
+        if [[ "$exited_before_monitoring" == "true" && "$exit_code" -ne 0 ]]; then
+            local early_output=""
+            if [[ -f "$output_file" && -s "$output_file" ]]; then
+                early_output=$(tail -5 "$output_file" 2>/dev/null)
+            fi
+            log_status "ERROR" "❌ Claude Code process exited immediately (exit code: $exit_code)"
+            if [[ -n "$early_output" ]]; then
+                log_status "ERROR" "Output: $early_output"
+            fi
+            echo ""
+            echo -e "${RED}Claude Code failed to start.${NC}"
+            echo ""
+            echo -e "${YELLOW}Possible causes:${NC}"
+            echo "  - '${CLAUDE_CODE_CMD}' command not found or not executable"
+            echo "  - Claude Code CLI not installed"
+            echo "  - Authentication or configuration issue"
+            echo ""
+            echo -e "${YELLOW}To fix:${NC}"
+            echo "  1. Verify Claude Code works: ${CLAUDE_CODE_CMD} --version"
+            echo "  2. Or set a different command in .ralphrc: CLAUDE_CODE_CMD=\"npx @anthropic-ai/claude-code\""
+            echo ""
+        fi
     fi
 
     # Issue #75: pull changed files back from the cloud sandbox BEFORE the
@@ -2302,6 +2386,14 @@ EOF
             local json_is_error
             json_is_error=$(jq -r '.is_error // false' "$output_file" 2>/dev/null || echo "false")
             if [[ "$json_is_error" == "true" ]]; then
+                # Record only fresh tracked edits as progress. The breaker only
+                # needs a zero/nonzero signal; an error still counts as an error.
+                local tracked_after="" fresh_progress=0
+                if [[ -n "$tracked_before" ]] &&
+                    tracked_after=$(tracked_worktree_fingerprint "$tracked_base") &&
+                    [[ "$tracked_before" != "$tracked_after" ]]; then
+                    fresh_progress=1
+                fi
                 local error_msg
                 error_msg=$(jq -r '.result // "unknown API error"' "$output_file" 2>/dev/null || echo "unknown API error")
                 log_status "ERROR" "❌ Claude CLI returned is_error:true despite exit code 0: $error_msg"
@@ -2310,10 +2402,16 @@ EOF
                 # Reset session to prevent infinite retry with bad session ID
                 if echo "$error_msg" | grep -qi "tool.use.concurrency\|concurrency"; then
                     reset_session "tool_use_concurrency_error"
-                    log_status "WARN" "Session reset due to tool use concurrency error. Retrying with fresh session."
+                    log_status "WARN" "Session reset due to tool use concurrency error."
                 else
                     reset_session "api_error_is_error_true"
-                    log_status "WARN" "Session reset due to API error (is_error:true). Retrying with fresh session."
+                    log_status "WARN" "Session reset due to API error (is_error:true)."
+                fi
+
+                # This response was not analyzed. Discard stale response metadata.
+                rm -f "$RESPONSE_ANALYSIS_FILE"
+                if ! record_loop_result "$loop_count" "$fresh_progress" "true" 0; then
+                    return 3
                 fi
                 return 1
             fi

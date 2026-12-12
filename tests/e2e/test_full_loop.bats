@@ -252,6 +252,38 @@ EOF
     [[ $(grep -cx -- "--resume" "$MOCK_DIR/calls/argv_1.log") -eq 0 ]]
 }
 
+@test "E2E: fast exit-zero API errors in default mode halt after three calls" {
+    export CB_NO_PROGRESS_THRESHOLD=3 CB_SAME_ERROR_THRESHOLD=5
+    printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}' > "$MOCK_DIR/responses/default.out"
+    local i
+    for i in 1 2 3 4 5 6; do
+        printf '0\n' > "$MOCK_DIR/responses/${i}.sleep"
+    done
+
+    # Shorten only the between-retry delay, not the one-second startup check.
+    export E2E_REAL_SLEEP
+    E2E_REAL_SLEEP=$(command -v sleep)
+    cat > "$E2E_DIR/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$#" == 1 && "$1" == 30 ]]; then
+    exec "$E2E_REAL_SLEEP" 0.1
+fi
+exec "$E2E_REAL_SLEEP" "$@"
+EOF
+    chmod +x "$E2E_DIR/bin/sleep"
+    export PATH="$E2E_DIR/bin:$PATH"
+
+    # Bound the mock-only replay even if the breaker regresses.
+    run "$E2E_TIMEOUT_CMD" --foreground -k 2 20 bash "$RALPH_SCRIPT"
+    assert_success
+    assert_equal "$(mock_call_count)" "3"
+    assert_equal "$(status_field status)" "halted"
+    jq -e '.state == "OPEN" and .consecutive_same_error == 3 and .consecutive_no_progress == 3' \
+        .ralph/.circuit_breaker_state
+    [[ "$output" != *"Claude Code failed to start"* ]]
+    cmp "$MOCK_DIR/responses/default.out" .ralph/live.log
+}
+
 # =============================================================================
 # API LIMIT HANDLING
 # =============================================================================
