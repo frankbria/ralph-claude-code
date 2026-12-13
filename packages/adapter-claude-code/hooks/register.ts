@@ -50,7 +50,7 @@ const USAGE = 'usage: /ralph status | pause | resume'
 // transcript see it, waits here for the start; a module variable survives a
 // /clear (U4). One slot: a reload in between, or a second clear before the
 // start, loses that re-arm (never re-arms the wrong goal).
-let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | undefined
+let pendingClear: Promise<{ key: string; native: NativeGoal; unwritten: number } | undefined> | undefined
 
 // The packet Ralph's own compaction answers with, set only while Ralph runs
 // /compact (ADR 0003: recognised by this flag, never by the trigger).
@@ -75,8 +75,9 @@ const failedRotation = new Set<string>()
 // sessions already told their goal reached maxRotations.
 const turnsSince = new Map<string, number>()
 // Rotations made whose count could not be written to goal.json (#452): the
-// guard counts at least these, so maxRotations holds while the write fails.
-const rotationFloor = new Map<string, number>()
+// guard adds them to the written count, so maxRotations holds while (and
+// after) the write fails. They move with the goal across a /clear.
+const unwritten = new Map<string, number>()
 const warnedMax = new Set<string>()
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
@@ -164,9 +165,9 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
 // handoff and rotates. Resolves to whether it rotated.
 // Why a due rotation can't run now (unclean boundary, a loop guard), or undefined.
-// A rotation happened but goal.json would not take its count: logged, and kept in memory as a floor.
-async function countUnwritten(io: ReturnType<typeof engineIO>, key: string, before: number, err: unknown): Promise<void> {
-  rotationFloor.set(key, Math.max(rotationFloor.get(key) ?? 0, before) + 1)
+// A rotation happened but goal.json would not take its count: logged, and counted in memory.
+async function countUnwritten(io: ReturnType<typeof engineIO>, key: string, err: unknown): Promise<void> {
+  unwritten.set(key, (unwritten.get(key) ?? 0) + 1)
   await appendEvent(io, { event: 'failed', key, during: 'record-rotation', reason: String(err) }).catch(() => undefined)
 }
 
@@ -180,14 +181,14 @@ function rotationFailed(key: string): void {
 
 function forgetGuards(key: string): void {
   turnsSince.delete(key)
-  rotationFloor.delete(key)
+  unwritten.delete(key)
   warnedMax.delete(key)
   failedRotation.delete(key)
 }
 
 async function rotationBlocked($: EngineInterface, key: string, goal: GoalRecord, turn: { isAborted: boolean; reason: string }): Promise<string | undefined> {
   if (!('config' in rotation)) return 'off'
-  const skip = boundarySkip(turn, await $.agent.list()) ?? guardSkip(rotation.config, { ...goal, rotations: Math.max(goal.rotations, rotationFloor.get(key) ?? 0) }, turnsSince.get(key))
+  const skip = boundarySkip(turn, await $.agent.list()) ?? guardSkip(rotation.config, { ...goal, rotations: goal.rotations + (unwritten.get(key) ?? 0) }, turnsSince.get(key))
   if (skip?.startsWith('max-rotations') && !warnedMax.has(key)) {
     warnedMax.add(key)
     $.ui.toast(`ralph: this goal reached maxRotations (${rotation.config.maxRotations}): Ralph stops rotating it; Claude Code compacts on its own when the window fills`)
@@ -210,7 +211,7 @@ function worktreePaths(z: string): string[] {
   return paths
 }
 
-// shortcut: past this many changed files Ralph neither looks at each one (links, unreadable files) nor, when the batch hash fails, runs a git per file: links then count by content, and a failed batch leaves the guard off for that rotation.
+// shortcut: past this many changed files (or odd names) Ralph neither looks at each one (links, unreadable files) nor runs a git per file (a failed batch, odd names): links then count by content, and a failed batch or too many odd names leaves the guard off for that rotation.
 const MAX_ONE_BY_ONE = 100
 
 type Run = (argv: string[], init?: { stdin?: string; cwd?: string }) => Promise<{ exitCode: number; stdout: string }>
@@ -228,8 +229,10 @@ async function contentHashes($: EngineInterface, run: Run, paths: string[]): Pro
   const links = paths.flatMap((p, i) => (stats[i]?.isLink ? [`${p}\0link:${stats[i]?.realPath ?? '-'}\n`] : []))
   const files = paths.filter((_, i) => !stats[i]?.isLink)
   // --stdin-paths reads a line per path and unquotes a leading quote: such a name goes through argv instead (#452).
-  const plain = files.filter(p => !p.includes('\n') && !p.startsWith('"'))
-  const odd = files.filter(p => !plain.includes(p))
+  const isOdd = (p: string) => p.includes('\n') || p.startsWith('"')
+  const plain = files.filter(p => !isOdd(p))
+  const odd = files.filter(isOdd)
+  if (odd.length > MAX_ONE_BY_ONE) return undefined // a git per name past the cap: the guard is off this rotation
   const hashOne = (p: string) => run([...GIT, 'hash-object', '--no-filters', '--', p], { cwd: root })
   const all = plain.length > 0 ? await run([...GIT, 'hash-object', '--no-filters', '--stdin-paths'], { stdin: `${plain.join('\n')}\n`, cwd: root }) : { exitCode: 0, stdout: '' }
   if (all.exitCode !== 0 && files.length > MAX_ONE_BY_ONE) return undefined
@@ -339,7 +342,7 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
   // The context was compacted: a count that can't be written is logged, the rotation still stands.
   failedRotation.delete(key)
   turnsSince.set(key, 0)
-  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }, progress).catch(err => countUnwritten(io, key, goal.rotations, err))
+  await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }, progress).catch(err => countUnwritten(io, key, err))
   return true
 }
 
@@ -380,7 +383,7 @@ async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, 
   }
   const to = sessionKey(AGENT, carried.sessionId)
   turnsSince.set(to, 0)
-  await recordRotation(io, to, carried.condition, { tokensBefore: now?.tokens, via: 'clear' }, progress).catch(err => countUnwritten(io, to, carried.rotations, err))
+  await recordRotation(io, to, carried.condition, { tokensBefore: now?.tokens, via: 'clear' }, progress).catch(err => countUnwritten(io, to, err))
   await rearm($, to, carried.condition)
   return true
 }
@@ -422,7 +425,7 @@ export const register: Register = (on, options) => {
   rotation = rotationConfig(options)
   failedRotation.clear()
   turnsSince.clear()
-  rotationFloor.clear()
+  unwritten.clear()
   warnedMax.clear()
   on('session.start', async ($, e, next) => {
     if ('error' in rotation) $.ui.toast(`ralph: rotation is off: ${rotation.error}`)
@@ -466,11 +469,12 @@ export const register: Register = (on, options) => {
       const key = sessionKey(AGENT, e.sessionId)
       // Awaited here, while $.session still answers for the old session (its
       // transcript); the start awaits the same promise should it come first.
+      const missed = unwritten.get(key) ?? 0 // read before forgetGuards below drops it
       pendingClear = (async () => {
         const goal = await goalFor(engineIO($), key)
         // Only a goal still running (or paused) needs the transcript's word.
         if (goal?.state !== 'active' && goal?.state !== 'paused') return undefined
-        return { key, native: await readNativeGoal($) }
+        return { key, native: await readNativeGoal($), unwritten: missed }
       })().catch(() => undefined)
       await pendingClear
     }
@@ -491,6 +495,7 @@ export const register: Register = (on, options) => {
         const to = { key: sessionKey(AGENT, e.session_id), sessionId: e.session_id }
         try {
           const goal = await carryGoalAcrossClear(io, ended.key, to, ended.native)
+          if (goal && ended.unwritten) unwritten.set(to.key, ended.unwritten)
           if (clearing?.key === ended.key) {
             // Ralph's own clear (H3): the rotation re-arms; the new session starts from the packet.
             clearing.carried = goal

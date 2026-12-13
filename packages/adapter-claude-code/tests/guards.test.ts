@@ -322,3 +322,51 @@ test('a rotation whose count cannot be written still counts toward maxRotations'
   expect(compactions).toHaveLength(1)
   expect(skips()).toEqual(['max-rotations (1)'])
 })
+
+test('rotations whose count was not written add to the written count once writes work again', { options: { maxRotations: 2, minTurnsBetweenRotations: 0 } }, async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  engine.readOnlyPath = '.ralph/goal.json'
+  await rotateThen($, 0) // rotation 1: its count is not written
+  engine.readOnlyPath = undefined
+  repo.head = 'c2'
+  await rotateThen($, 0) // rotation 2: written (goal.json says 1)
+  repo.head = 'c3'
+
+  context.tokens = 650_000
+  await endTurn($)
+
+  expect(goals()[S1]?.rotations).toBe(1)
+  expect(compactions).toHaveLength(2)
+  expect(skips()).toEqual(['max-rotations (2)'])
+})
+
+test('rotations not written move with the goal across a /clear', { options: { maxRotations: 1, minTurnsBetweenRotations: 0 } }, async ($, on) => {
+  const clock = world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  engine.readOnlyPath = '.ralph/goal.json'
+  await rotateThen($, 0) // its count is not written
+  engine.readOnlyPath = undefined
+  await $.command.run(slash('clear'))
+  await clock.settle()
+  repo.head = 'c2'
+
+  context.tokens = 650_000
+  await endTurn($)
+
+  expect(goals()['claude-code:s1~1']?.rotations).toBe(0)
+  expect(compactions).toHaveLength(1)
+  expect(skips()).toEqual(['max-rotations (1)'])
+})
+
+test('past 100 names that must be hashed one by one, Ralph starts no git per file: the guard is off for that rotation', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  repo.untracked = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`"q${i}`, 'x']))
+  await rotateThen($, 3)
+  await rotateThen($, 3)
+
+  expect(processes.filter(p => p.includes('hash-object --no-filters -- '))).toEqual([])
+  expect(compactions).toHaveLength(2)
+  expect(goals()[S1]?.state).toBe('active')
+})

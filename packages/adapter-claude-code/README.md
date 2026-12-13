@@ -113,11 +113,13 @@ writer is a `$.model.fork` of the session's model), looks at the metadata (`$.fs
 - The no-progress fingerprint (#452): past 100 changed files a symbolic link
   counts by its target's content and an unreadable file leaves the guard off
   for that rotation; re-pointing a dangling link to another missing target
-  looks unchanged. `git status` itself may run a clean filter, as git does for
+  looks unchanged; past 100 names that need a git each (a newline, a leading
+  `"`) the guard is off for that rotation. `git status` itself may run a clean filter, as git does for
   any status (it refreshes stat-dirty entries); Ralph's own reads run none.
 - A rotation whose count can't be written to `goal.json` (logged `failed`,
-  `during: record-rotation`) is still counted toward `maxRotations` in memory
-  until the session ends or the module reloads.
+  `during: record-rotation`) is still counted toward `maxRotations` in memory,
+  added to the written count (also after writes work again) and moved with
+  the goal across a `/clear`, until the module reloads.
 - After a failed rotation (`failed`, toasted), Ralph stops ending `/goal`
   turns to rotate until a rotation succeeds at an ordinary turn end or the
   session restarts, so a failure can't repeat at every goal check.
