@@ -74,9 +74,13 @@ test('evidenceOf: a runaway section is cut at a line between commands and points
   assert.doesNotMatch(ev, /\.ralph\/handoff\.md/)
 })
 
-test('evidenceOf: never cuts inside a fenced block or after a backslash continuation', () => {
+test('evidenceOf: never cuts inside a fenced block or a heredoc, or after a continued line', () => {
   const block = "```sh\npython3 - <<'PY'\n" + 'assert True\n'.repeat(500) + 'PY\n```'
   assert.equal(evidenceOf({ text: `## 3. Evidence to re-surface\n- git status\n${block}` }), '- git status\n… (cut; the rest is under "3. Evidence to re-surface" in the Handoff section below)')
   const continued = `- git status\nnpm test -- \\\n${'  --flag \\\n'.repeat(500)}  --last`
   assert.equal(evidenceOf({ text: `## 3. Evidence to re-surface\n${continued}` }), '- git status\n… (cut; the rest is under "3. Evidence to re-surface" in the Handoff section below)')
+  const heredoc = `- git status\npython3 - <<'PY'\n${'assert True\n'.repeat(500)}PY`
+  assert.equal(evidenceOf({ text: `## 3. Evidence to re-surface\n${heredoc}` }), '- git status\n… (cut; the rest is under "3. Evidence to re-surface" in the Handoff section below)')
+  const piped = `- git status\n${'grep -c x file |\n'.repeat(500)}wc -l`
+  assert.equal(evidenceOf({ text: `## 3. Evidence to re-surface\n${piped}` }), '- git status\n… (cut; the rest is under "3. Evidence to re-surface" in the Handoff section below)')
 })

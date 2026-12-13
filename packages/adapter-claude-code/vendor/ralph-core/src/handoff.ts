@@ -123,24 +123,32 @@ export function evidenceOf(note: HandoffNote): string | undefined {
   if (!text || /^none\.?$/i.test(text) || text.startsWith('(not written')) return undefined
   if (text.length <= MAX_EVIDENCE_CHARS) return closeFences(clean(text))
   // The prompt quotes it ahead of everything else: a runaway section must not crowd out the goal. It is cut only
-  // between whole commands: at a line end outside any fence (a heredoc or script block stays whole) and not after a
-  // `\` continuation. Where the rest is: the Handoff section of this same packet, never the shared file, which
+  // between whole commands (safeCut): a fenced block or heredoc stays whole, a continued line keeps its next. Where the rest is: the Handoff section of this same packet, never the shared file, which
   // another session's rotation may have replaced since.
   const cut = safeCut(text, MAX_EVIDENCE_CHARS)
   if (cut <= 0) return '(too long to quote here: rerun the commands under "3. Evidence to re-surface" in the Handoff section below)'
   return `${clean(text.slice(0, cut))}\n… (cut; the rest is under "3. Evidence to re-surface" in the Handoff section below)`
 }
 
-/** The last line end at or before `max` that falls between whole commands (outside a fence, no `\` continuation); 0 for none. */
+/**
+ * The last line end at or before `max` that falls between whole commands: outside a fence and a heredoc, and not
+ * after a line that continues (`\\`, `|`, `&&`, `||`); 0 for none.
+ */
 function safeCut(text: string, max: number): number {
   let fence: string | undefined
+  let heredoc: string | undefined
   let at = 0
   let best = 0
   for (const line of text.split('\n')) {
     const end = at + line.length
     if (end > max) break
     fence = fenceStep(fence, line).fence
-    if (fence === undefined && !/\\\s*$/.test(line)) best = end
+    if (heredoc !== undefined) {
+      if (line.trim() === heredoc) heredoc = undefined
+    } else {
+      heredoc = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line)?.[2]
+    }
+    if (fence === undefined && heredoc === undefined && !/(\\|\||&&)\s*$/.test(line)) best = end
     at = end + 1
   }
   return best
