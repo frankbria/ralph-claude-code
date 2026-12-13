@@ -124,7 +124,9 @@ export function evidenceOf(note: HandoffNote): string | undefined {
   if (text.length <= MAX_EVIDENCE_CHARS) return closeFences(clean(text))
   // The prompt quotes it ahead of everything else: a runaway section must not crowd out the goal.
   const at = text.lastIndexOf('\n', MAX_EVIDENCE_CHARS)
-  return `${closeFences(clean(text.slice(0, at > 0 ? at : MAX_EVIDENCE_CHARS)))}\n… (cut; the rest is in .ralph/handoff.md)`
+  // Not even the first line fits: a cut command would be a broken one, so only point at it.
+  if (at <= 0) return '(too long to quote here: read section "3. Evidence to re-surface" in .ralph/handoff.md and rerun its commands)'
+  return `${closeFences(clean(text.slice(0, at)))}\n… (cut; the rest is in .ralph/handoff.md)`
 }
 
 /** The most of section 3 the rehydration prompt quotes (about 1K tokens). */

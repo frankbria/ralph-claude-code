@@ -62,6 +62,11 @@ test('evidenceOf: section 3 of the fork reply, cleaned and with a fence left ope
   assert.equal(evidenceOf({ text: '## 3. Evidence to re-surface\n(not written: the handoff writer left this section out)' }), undefined)
 })
 
+test('evidenceOf: a first line longer than the cap is never cut into a broken command: it points at the handoff', () => {
+  const ev = evidenceOf({ text: `## 3. Evidence to re-surface\nnpm test -- '${'x'.repeat(5000)}'\n- git status` })
+  assert.equal(ev, '(too long to quote here: read section "3. Evidence to re-surface" in .ralph/handoff.md and rerun its commands)')
+})
+
 test('evidenceOf: a runaway section is cut at a line, its fence closed, and points at the handoff', () => {
   const ev = evidenceOf({ text: `## 3. Evidence to re-surface\n\`\`\`sh\n${'npm test\n'.repeat(1000)}` }) ?? ''
   assert.ok(ev.length < MAX_EVIDENCE_CHARS + 100, String(ev.length))
