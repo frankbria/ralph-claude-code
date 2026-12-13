@@ -1,7 +1,7 @@
 // /ralph packet and /ralph lint-goal (#422).
 import { expect, test } from 'claude-code/testing'
 
-import { context, events, fork, ralph, slash, turnEnd, world, compactions } from './world.ts'
+import { context, events, fork, ralph, reads, slash, turnEnd, world, compactions } from './world.ts'
 
 const C = 'all tests in test/auth pass'
 
@@ -53,4 +53,16 @@ test('/ralph lint-goal warns on a condition that depends on history, and passes 
 test('/ralph lint-goal without a goal or a condition says how to use it', async ($, on) => {
   world(on, {}, $)
   expect((await $.command.run(ralph('lint-goal'))).text).toContain('/ralph lint-goal <condition>')
+})
+
+test('/ralph packet reads the handoff once: its section and its evidence come from the same copy', async ($, on) => {
+  world(on, { '.ralph/handoff.md': '<!-- ralph-handoff 4 -->\n# Ralph handoff\n\n## 3. Evidence to re-surface\n\n- `cat count.txt`\n' }, $)
+  await $.command.run(slash('goal', C))
+  reads.length = 0
+
+  const text = (await $.command.run(ralph('packet'))).text ?? ''
+
+  expect(reads.filter(p => p === '.ralph/handoff.md')).toHaveLength(1)
+  expect(text).toContain('(as of handoff 4)')
+  expect(text).toContain('- `cat count.txt`')
 })

@@ -385,8 +385,12 @@ async function packetCommand($: EngineInterface, key: string): Promise<string> {
   const goal = await goalFor(io, key)
   if (!goal) return 'no goal recorded for this session'
   const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
-  const built = await buildPacket(io, builtInProviders(run, docs, { checkDoc: docsGuard($) }), packetContext(goal))
-  const handoff = await io.read(HANDOFF_FILE).catch(() => null)
+  // One read of the shared handoff serves both the Handoff section and the evidence: another session's rotation
+  // can't make them disagree.
+  const file = await io.read(HANDOFF_FILE).catch(() => null)
+  const marker = file ? /^<!-- ralph-handoff (\d+) -->\n/.exec(file.text) : null
+  const handoff = file ? { text: marker ? file.text.slice(marker[0].length) : file.text, n: marker ? Number(marker[1]) : 0 } : undefined
+  const built = await buildPacket(io, builtInProviders(run, docs, { handoff, checkDoc: docsGuard($) }), packetContext(goal))
   const via = 'config' in rotation && rotation.config.by === 'clear' ? 'clear' : 'compact'
   const full = rotationPacket(built.text, goal.rotations + 1, { via, evidence: handoff ? evidenceOf({ text: handoff.text }) : undefined })
   return packetPreview(full, built, PACKET_BUDGET_TOKENS)

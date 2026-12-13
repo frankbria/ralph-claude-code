@@ -12,6 +12,8 @@ export const registered: string[] = []
 export const ran: string[] = []
 /** Switches a test flips: `refuse` names a command the engine then refuses. */
 export const engine: { refuse?: string; readOnly?: boolean; readOnlyPath?: string; /** What a read of .ralph/handoff.md answers instead (another session's write). */ handoffSeenAs?: string } = {}
+/** Every file the plugin read, in order (paths as seeded). */
+export const reads: string[] = []
 /** The status line the plugin pinned last (undefined: none). */
 export const statusLines: (string | undefined)[] = []
 /** Context use as `$.session.usage()` answers it; a test moves it. */
@@ -57,6 +59,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   ran.length = 0
   toasts.length = 0
   statusLines.length = 0
+  reads.length = 0
   context.tokens = 212_000
   context.window = 1_000_000
   engine.refuse = undefined
@@ -97,6 +100,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     return { value: { size: f.text.length, kind: 'file', mtimeMs: 0, isLink: out !== undefined, version: f.version, ...(e.resolve ? { realPath: out ?? e.path } : {}) } }
   })
   on('fs.read', (_, e) => {
+    reads.push(rel(e.path))
     if (engine.handoffSeenAs !== undefined && rel(e.path) === '.ralph/handoff.md') return { value: engine.handoffSeenAs }
     const f = files.get(rel(e.path))
     if (!f) throw new Error(`ENOENT: ${e.path}`)
