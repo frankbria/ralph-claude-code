@@ -77,6 +77,15 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(rel(e.path)) }))
   on('fs.stat', (_, e) => {
+    // A repository file the progress fingerprint looks at (content: LINK:<target>, BROKEN = dangling link, UNREADABLE:<n>).
+    if (e.path.startsWith('/r/')) {
+      const content = { ...repo.untracked, ...repo.modified }[e.path.slice(3)]
+      if (content === undefined) throw new Error(`ENOENT: ${e.path}`)
+      if (content === 'BROKEN') return { value: { size: 0, kind: 'other', mtimeMs: 0, isLink: true, version: 1 } }
+      if (content.startsWith('LINK:')) return { value: { size: 1, kind: 'file', mtimeMs: 0, isLink: true, version: 1, ...(e.resolve ? { realPath: `/r/${content.slice(5)}` } : {}) } }
+      const size = content.startsWith('UNREADABLE:') ? Number(content.slice(11)) : content.length
+      return { value: { size, kind: 'file', mtimeMs: 0, isLink: false, version: 1 } }
+    }
     const f = files.get(rel(e.path))
     if (!f) throw new Error(`ENOENT: ${e.path}`)
     return { value: { size: f.text.length, kind: 'file', mtimeMs: 0, isLink: false, version: f.version } }
@@ -164,15 +173,28 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
         : e.argv.includes('status') && e.argv.includes('-z')
           ? [...Object.keys(repo.untracked).map(p => `?? ${p}\0`), ...Object.keys(repo.modified).map(p => ` M ${p}\0`)].join('')
           : e.argv.includes('hash-object')
-            ? (e.init?.stdin ?? '').split('\n').filter(Boolean).map(p => `h(${content[p]})\n`).join('')
+            ? hashInput(e.argv, e.init?.stdin).map(p => `h(${followed(p)})\n`).join('')
             : git.stdout
     const unborn = e.argv.includes('HEAD') && e.argv.includes('rev-parse') && repo.head === ''
     // A path whose content is BROKEN (a dangling symlink) or SUB:<commit> (a submodule's folder) fails hash-object.
-    const broken = e.argv.includes('hash-object') && (e.init?.stdin ?? '').split('\n').some(p => content[p] === 'BROKEN' || content[p]?.startsWith('SUB:'))
+    // --stdin-paths unquotes a leading `"` (another file, or none): fail like a missing one.
+    const broken = e.argv.includes('hash-object') && hashInput(e.argv, e.init?.stdin).some(p => content[p] === undefined || content[p] === 'BROKEN' || content[p]?.startsWith('SUB:') || content[p]?.startsWith('UNREADABLE:') || (e.argv.includes('--stdin-paths') && p.startsWith('"')))
     if (e.argv.includes('hash-object')) hashCwds.push(e.init?.cwd)
     return { value: { exitCode: unborn || broken ? 1 : git.exitCode, stdout: unborn ? '' : stdout, stderr: git.stderr } as never }
   })
   return mock.clock(on)
+}
+
+/** The paths a `git hash-object` names: one per stdin line with --stdin-paths, else after `--`. */
+function hashInput(argv: readonly string[], stdin: string | undefined): string[] {
+  return argv.includes('--stdin-paths') ? (stdin ?? '').split('\n').filter(Boolean) : argv.slice(argv.indexOf('--') + 1)
+}
+
+/** What hash-object reads for a path: a link's target's content (it follows links). */
+function followed(p: string): string | undefined {
+  const content = { ...repo.untracked, ...repo.modified }
+  const c = content[p]
+  return c?.startsWith('LINK:') ? content[c.slice(5)] : c
 }
 
 /** The Stop event at the end of a main-thread response (the native /goal judges here). */
