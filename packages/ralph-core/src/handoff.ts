@@ -119,8 +119,9 @@ const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\
  * undefined when the fork failed, left it out or wrote "none".
  */
 export function evidenceOf(note: HandoffNote): string | undefined {
-  const text = 'text' in note ? parseHandoff(note.text).get(3)?.trim() : undefined
-  if (!text || /^none\.?$/i.test(text) || text.startsWith('(not written')) return undefined
+  // Only blank lines before and whitespace after go: the first line's indent (an indented code block) stays.
+  const text = 'text' in note ? parseHandoff(note.text).get(3)?.replace(/^(?:[ \t]*\n)+/, '').trimEnd() : undefined
+  if (!text || /^none\.?$/i.test(text.trim()) || text.trim().startsWith('(not written')) return undefined
   const quoted = closeFences(clean(text))
   if (quoted.length <= MAX_EVIDENCE_CHARS) return quoted // measured as quoted: a closing fence counts too
   // Too long to quote ahead of everything else. Never cut: a cut can split a command (a heredoc, a quoted script, a

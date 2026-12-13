@@ -62,6 +62,10 @@ test('evidenceOf: section 3 of the fork reply, cleaned and with a fence left ope
   assert.equal(evidenceOf({ text: '## 3. Evidence to re-surface\n(not written: the handoff writer left this section out)' }), undefined)
 })
 
+test('evidenceOf: an indented code block keeps the indent of its first line too', () => {
+  assert.equal(evidenceOf({ text: "## 3. Evidence to re-surface\n\n    cat <<'EOF'\n    hi\n    EOF\n" }), "    cat <<'EOF'\n    hi\n    EOF")
+})
+
 test('evidenceOf: a section over the cap is never cut (a cut can split a command): only a pointer to the Handoff section is quoted', () => {
   const pointer = '(too long to quote here: rerun the commands under "3. Evidence to re-surface" in the Handoff section below)'
   for (const body of [`npm test -- '${'x'.repeat(5000)}'`, '- npm test\n'.repeat(1000), `python3 - <<'END-SCRIPT'\n${'print(1)\n'.repeat(800)}END-SCRIPT`]) {
