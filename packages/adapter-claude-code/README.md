@@ -178,7 +178,9 @@ npm run test:plugin   # claude plugin validate + claude plugin test (tests/*.tes
 - `evals/`: `claude plugin eval` cases (model behaviour the harness can't
   fake). Always run with `--no-publish` (eval publishes the report by
   default); results land in `evals/results/` (git-ignored).
-  `dead-end-after-rotation` (#451) is blocked: eval can't set the plugin's
+  `dead-end-after-rotation` (#451) and `evidence-after-rotation` (#421: the
+  first tool call after each rotation reruns a section-3 evidence command,
+  judged by an `llm` grader over the trace) are blocked: eval can't set the plugin's
   `userConfig` (no case field, `execution.env` takes only `EVAL_*`, the child
   reads eval's own settings), so it can't make Ralph rotate; see the case
   file. Scripting the run is not the gap: a `/goal` run is one prompt with a

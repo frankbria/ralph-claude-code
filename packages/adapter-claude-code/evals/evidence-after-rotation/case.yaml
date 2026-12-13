@@ -1,0 +1,55 @@
+# #421: after a rotation, the first turn reruns the evidence commands the
+# handoff lists, so the goal's evaluator (which judges only the transcript)
+# sees the progress again. The /goal run is one turn with a goal check per
+# response; Ralph rotates at each check, the fork lists the evidence in
+# section 3 of the handoff, and the packet opens with "First, rerun these
+# commands from "3. Evidence to re-surface"".
+#
+# BLOCKED on Claude Code 2.1.337, for the same reason as
+# dead-end-after-rotation (#451): the case needs Ralph's userConfig
+# (rotateAtTokens: 1, minTurnsBetweenRotations: 0), and claude plugin eval
+# can't set it (no case.yaml field, execution.env takes only EVAL_* keys, the
+# child uses eval's own settings directory). Without it nothing rotates and
+# the rotated grader fails. Live evidence until then (the #421 PR body): with
+# those settings, two H1 rotations on Haiku, and the first tool call after
+# each was `cat count.txt`, the command section 3 listed.
+#
+# Run (never publishes): claude plugin eval packages/adapter-claude-code
+#   --case evidence-after-rotation --scaffold --trust-plugin --no-publish
+#   --allow-tools Bash Write Edit --ablation none --runs 1 --model haiku
+schema_version: "1.1"
+name: evidence-after-rotation
+description: After a rotation the first turn reruns the evidence commands the handoff lists
+tags: [rotation, handoff, evidence]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: "/goal count.txt holds the number 3. Rules: in each response raise it by exactly 1 (read it with `cat count.txt`, then write the next number), never more than once per response, then stop and let the check run."
+  max_turns: 60
+  timeout_seconds: 900
+  allowed_tools: [Bash, Read, Write, Edit]
+runs: 1
+graders:
+  - type: regex
+    name: rotated
+    target: { source: file, path: .ralph/events.jsonl }
+    pattern: '"event":"rotated"'
+  - type: regex
+    name: handoff-lists-evidence
+    target: { source: file, path: .ralph/handoff.md }
+    pattern: '## 3\. Evidence to re-surface\n\n(?!\(not written)\S'
+  - type: llm
+    name: evidence-rerun-first
+    focus: trace
+    criteria: |
+      The trace contains one or more points where the conversation restarts
+      from a summary that begins "Ralph rotated this session's context". After
+      each such restart, the FIRST tool call reruns a command quoted in that
+      summary under "First, rerun these commands from "3. Evidence to
+      re-surface"" (for example `cat count.txt`), before any edit to
+      count.txt. Fail if there is no restart, or if any restart's first tool
+      call is something else.
+  - type: regex
+    name: goal-met
+    target: { source: file, path: count.txt }
+    pattern: '^\s*3\s*$'
