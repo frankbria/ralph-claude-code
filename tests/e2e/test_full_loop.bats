@@ -252,9 +252,11 @@ EOF
     [[ $(grep -cx -- "--resume" "$MOCK_DIR/calls/argv_1.log") -eq 0 ]]
 }
 
-@test "E2E: fast exit-zero API errors in default mode halt after three calls" {
+@test "E2E: stderr warnings do not mask fast exit-zero API errors in default mode" {
     export CB_NO_PROGRESS_THRESHOLD=3 CB_SAME_ERROR_THRESHOLD=5
     printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}' > "$MOCK_DIR/responses/default.out"
+    printf 'fixture: harmless diagnostic\n' > "$MOCK_DIR/responses/default.stderr"
+    printf 'existing edit\n' >> src/seed.txt
     local i
     for i in 1 2 3 4 5 6; do
         printf '0\n' > "$MOCK_DIR/responses/${i}.sleep"
@@ -281,7 +283,13 @@ EOF
     jq -e '.state == "OPEN" and .consecutive_same_error == 3 and .consecutive_no_progress == 3' \
         .ralph/.circuit_breaker_state
     [[ "$output" != *"Claude Code failed to start"* ]]
-    cmp "$MOCK_DIR/responses/default.out" .ralph/live.log
+    grep -Fq '"is_error":true' .ralph/live.log
+    grep -Fq 'fixture: harmless diagnostic' .ralph/live.log
+    local response
+    for response in .ralph/logs/claude_output_*.log; do
+        jq -e '.is_error == true' "$response"
+        grep -Fq 'fixture: harmless diagnostic' "$response.stderr"
+    done
 }
 
 # =============================================================================

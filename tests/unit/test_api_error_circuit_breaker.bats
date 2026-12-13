@@ -34,6 +34,12 @@ fi
 if [[ "${MOCK_SUBMODULE_NOISE:-0}" == 1 ]]; then
     printf 'untracked child noise\n' >> deps/child/untracked.txt
 fi
+if [[ -n "${MOCK_WARNING:-}" ]]; then
+    printf '%s\n' "$MOCK_WARNING" >&2
+fi
+if [[ -n "${MOCK_DELAY:-}" ]]; then
+    sleep "$MOCK_DELAY"
+fi
 case "${MOCK_RESULT:-api_error}" in
     success) printf '%s\n' '{"type":"result","is_error":false,"result":"A successful turn"}' ;;
     launch_failure) printf '%s\n' 'fixture: executable unavailable' >&2; exit 127 ;;
@@ -307,4 +313,52 @@ init_submodule_fixture() {
     [ "$status" -eq 3 ]
     jq -e '.state == "OPEN" and .consecutive_same_error == 5 and
            .consecutive_no_progress == 0 and .reason == "Errors detected in 5 consecutive loops"' "$CB_STATE_FILE"
+}
+
+@test "stderr from a later background result stays visible without corrupting successful JSON" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    export MOCK_RESULT=success MOCK_WARNING="fixture: later diagnostic" MOCK_DELAY=1.8
+    sleep() {
+        if [[ "$1" == 10 ]]; then
+            touch waited-for-child
+            command sleep 0.1
+        else
+            command sleep "$@"
+        fi
+    }
+
+    run execute_claude_code 1
+    [ "$status" -eq 0 ]
+    [ -f waited-for-child ]
+    [[ "$output" == *"Analyzing Claude Code response"* ]]
+    grep -Fq 'fixture: later diagnostic' "$LIVE_LOG_FILE"
+    grep -Fq 'A successful turn' "$LIVE_LOG_FILE"
+    local response=( "$LOG_DIR"/claude_output_*.log )
+    jq -e '.is_error == false and .result == "A successful turn"' "${response[0]}"
+    grep -Fq 'fixture: later diagnostic' "${response[0]}.stderr"
+}
+
+@test "legacy background stderr does not mask a structured API failure" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    export MOCK_WARNING="fixture: legacy diagnostic"
+    printf 'fixture prompt\n' > "$PROMPT_FILE"
+    build_claude_command() { return 1; }
+
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"returned is_error:true"* ]]
+    grep -Fq 'fixture: legacy diagnostic' "$LIVE_LOG_FILE"
+    jq -e '.consecutive_same_error == 1 and .consecutive_no_progress == 1' "$CB_STATE_FILE"
+}
+
+@test "nonzero background rate-limit diagnostics still pause retries" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    export MOCK_RESULT=launch_failure MOCK_WARNING="You've reached your 5-hour usage limit"
+    run execute_claude_code 1
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Claude API 5-hour usage limit reached"* ]]
+    grep -Fq '5-hour usage limit' "$LIVE_LOG_FILE"
 }

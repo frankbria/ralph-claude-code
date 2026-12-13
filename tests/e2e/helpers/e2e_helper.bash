@@ -137,6 +137,12 @@ if [[ -f "$MOCK_DIR/responses/${n}.exit" ]]; then
     exit_code=$(cat "$MOCK_DIR/responses/${n}.exit")
 fi
 
+if [[ -f "$MOCK_DIR/responses/${n}.stderr" ]]; then
+    cat "$MOCK_DIR/responses/${n}.stderr" >&2
+elif [[ -f "$MOCK_DIR/responses/default.stderr" ]]; then
+    cat "$MOCK_DIR/responses/default.stderr" >&2
+fi
+
 if [[ -f "$MOCK_DIR/responses/${n}.out" ]]; then
     cat "$MOCK_DIR/responses/${n}.out"
 elif [[ -f "$MOCK_DIR/responses/default.out" ]]; then

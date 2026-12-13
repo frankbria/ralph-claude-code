@@ -1943,10 +1943,25 @@ tracked_worktree_fingerprint() (
     printf '%s:%s:%s:%s\n' "$worktree_hash" "$index_hash" "$submodule_hash" "$committed_progress"
 )
 
+# Combine the two streams only for human-facing display and diagnostics.
+# Never feed this combined view to the structured response parser.
+cli_output_with_diagnostics() {
+    if [[ -s "$1" ]]; then
+        cat -- "$1"
+    fi
+    if [[ -s "$2" ]]; then
+        if [[ -s "$1" ]]; then
+            printf '\n'
+        fi
+        cat -- "$2"
+    fi
+}
+
 # Main execution function
 execute_claude_code() {
     local timestamp=$(date '+%Y-%m-%d_%H-%M-%S')
     local output_file="$LOG_DIR/claude_output_${timestamp}.log"
+    local diagnostic_file=""
     local loop_count=$1
     local calls_made=0
 
@@ -2249,14 +2264,15 @@ execute_claude_code() {
             fi
         fi
     else
-        # BACKGROUND MODE: Original behavior with progress monitoring
+        # Keep stdout parseable even when Claude writes diagnostics to stderr.
+        diagnostic_file="$output_file.stderr"
         if [[ "$use_modern_cli" == "true" ]]; then
             # Modern execution with command array (shell-injection safe)
             # Execute array directly without bash -c to prevent shell metacharacter interpretation
             # stdin must be redirected from /dev/null because newer Claude CLI versions
             # read from stdin even in -p (print) mode, causing SIGTTIN suspension
             # when the process is backgrounded
-            if portable_timeout ${timeout_seconds}s "${CLAUDE_CMD_ARGS[@]}" < /dev/null > "$output_file" 2>&1 &
+            if portable_timeout ${timeout_seconds}s "${CLAUDE_CMD_ARGS[@]}" < /dev/null > "$output_file" 2> "$diagnostic_file" &
             then
                 :  # Continue to wait loop
             else
@@ -2271,7 +2287,7 @@ execute_claude_code() {
         # Note: Legacy mode doesn't use --allowedTools, so tool permissions
         # will be handled by Claude Code's default permission system
         if [[ "$use_modern_cli" == "false" ]]; then
-            if portable_timeout ${timeout_seconds}s $CLAUDE_CODE_CMD < "$PROMPT_FILE" > "$output_file" 2>&1 &
+            if portable_timeout ${timeout_seconds}s $CLAUDE_CODE_CMD < "$PROMPT_FILE" > "$output_file" 2> "$diagnostic_file" &
             then
                 :  # Continue to wait loop
             else
@@ -2307,10 +2323,11 @@ execute_claude_code() {
 
             # Get last line from output if available
             local last_line=""
-            if [[ -f "$output_file" && -s "$output_file" ]]; then
-                last_line=$(tail -1 "$output_file" 2>/dev/null | head -c 80)
-                # Copy to live.log for tmux monitoring
-                cp "$output_file" "$LIVE_LOG_FILE" 2>/dev/null
+            if [[ -s "$output_file" || -s "$diagnostic_file" ]]; then
+                # Publish both streams to tmux; keep stdout on disk untouched.
+                if cli_output_with_diagnostics "$output_file" "$diagnostic_file" > "$LIVE_LOG_FILE" 2>/dev/null; then
+                    last_line=$(tail -1 "$LIVE_LOG_FILE" 2>/dev/null | head -c 80)
+                fi
             fi
 
             # Update progress file for monitor
@@ -2342,14 +2359,12 @@ EOF
         CLAUDE_CHILD_PID=""
         # Fast results may skip monitoring; slow results may write a final
         # chunk after the last poll. Always publish the final captured output.
-        if [[ -s "$output_file" ]]; then
-            cp "$output_file" "$LIVE_LOG_FILE" 2>/dev/null || true
+        if [[ -s "$output_file" || -s "$diagnostic_file" ]]; then
+            cli_output_with_diagnostics "$output_file" "$diagnostic_file" > "$LIVE_LOG_FILE" 2>/dev/null || true
         fi
         if [[ "$exited_before_monitoring" == "true" && "$exit_code" -ne 0 ]]; then
             local early_output=""
-            if [[ -f "$output_file" && -s "$output_file" ]]; then
-                early_output=$(tail -5 "$output_file" 2>/dev/null)
-            fi
+            early_output=$(cli_output_with_diagnostics "$output_file" "$diagnostic_file" | tail -5)
             log_status "ERROR" "❌ Claude Code process exited immediately (exit code: $exit_code)"
             if [[ -n "$early_output" ]]; then
                 log_status "ERROR" "Output: $early_output"
@@ -2610,18 +2625,16 @@ EOF
 
         # Layer 2: Structural JSON detection — check rate_limit_event for status:"rejected"
         # This is the definitive signal from the Claude CLI
-        if grep -q '"rate_limit_event"' "$output_file" 2>/dev/null; then
-            local last_rate_event
-            last_rate_event=$(grep '"rate_limit_event"' "$output_file" | tail -1)
-            if echo "$last_rate_event" | grep -qE '"status"\s*:\s*"rejected"'; then
-                log_status "ERROR" "🚫 Claude API 5-hour usage limit reached"
-                return 2  # Real API limit
-            fi
+        local last_rate_event
+        last_rate_event=$(cli_output_with_diagnostics "$output_file" "$diagnostic_file" | grep '"rate_limit_event"' | tail -1)
+        if echo "$last_rate_event" | grep -qE '"status"\s*:\s*"rejected"'; then
+            log_status "ERROR" "🚫 Claude API 5-hour usage limit reached"
+            return 2  # Real API limit
         fi
 
         # Layer 3: Filtered text fallback — only check tail, excluding tool result lines
         # Filters out type:user, tool_result, and tool_use_id lines which contain echoed file content
-        if tail -30 "$output_file" 2>/dev/null | grep -vE '"type"\s*:\s*"user"' | grep -v '"tool_result"' | grep -v '"tool_use_id"' | grep -qi "5.*hour.*limit\|limit.*reached.*try.*back\|usage.*limit.*reached"; then
+        if cli_output_with_diagnostics "$output_file" "$diagnostic_file" | tail -30 | grep -vE '"type"\s*:\s*"user"' | grep -v '"tool_result"' | grep -v '"tool_use_id"' | grep -qi "5.*hour.*limit\|limit.*reached.*try.*back\|usage.*limit.*reached"; then
             log_status "ERROR" "🚫 Claude API 5-hour usage limit reached"
             return 2  # API limit detected via text fallback
         fi
@@ -2629,12 +2642,15 @@ EOF
         # Layer 4: Extra Usage quota detection (Issue #100)
         # Claude Code "Extra Usage" mode uses a different error message:
         # "You're out of extra usage · resets 9pm"
-        if tail -30 "$output_file" 2>/dev/null | grep -vE '"type"\s*:\s*"user"' | grep -v '"tool_result"' | grep -v '"tool_use_id"' | grep -qi "out of extra usage"; then
+        if cli_output_with_diagnostics "$output_file" "$diagnostic_file" | tail -30 | grep -vE '"type"\s*:\s*"user"' | grep -v '"tool_result"' | grep -v '"tool_use_id"' | grep -qi "out of extra usage"; then
             log_status "ERROR" "🚫 Claude Extra Usage quota exhausted"
             return 2  # Extra Usage limit detected
         fi
 
         log_status "ERROR" "❌ Claude Code execution failed, check: $output_file"
+        if [[ -s "$diagnostic_file" ]]; then
+            log_status "INFO" "Claude CLI diagnostics: $diagnostic_file"
+        fi
         return 1
     fi
 }
