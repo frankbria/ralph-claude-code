@@ -274,3 +274,21 @@ test('a handoff reply whose sections are all empty does not rotate', async ($, o
 
   expect(compactions).toHaveLength(0)
 })
+
+// #420: the packet is built from the built-in providers.
+test('the packet carries the goal, the handoff, the repository state and the docs the user listed', { options: { docs: 'docs/PRD.md, missing.md' } }, async ($, on) => {
+  world(on, { 'docs/PRD.md': '# PRD\nship the auth fix' }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  const order = ['## Goal', '## Handoff', '## Repository', '## Docs'].map(h => packet.indexOf(`\n${h}\n`))
+  expect(order.every(i => i > 0)).toBe(true)
+  expect([...order].sort((a, b) => a - b)).toEqual(order)
+  expect(packet).toContain(`The /goal (active), verbatim:\n\n    ${C}`)
+  expect(packet).toContain('Recent commits:\n\n    c0ffee the last commit')
+  expect(packet).toContain('### docs/PRD.md\n\n```\n# PRD\nship the auth fix\n```')
+  expect(packet).toContain('### missing.md\n\n(missing)')
+})

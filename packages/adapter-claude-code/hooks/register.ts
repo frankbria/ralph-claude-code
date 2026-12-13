@@ -39,6 +39,10 @@ import {
   parseHandoff,
   saveHandoff,
   type HandoffNote,
+  builtInProviders,
+  collectPacket,
+  PACKET_BUDGET_TOKENS,
+  parseDocsList,
 } from '../vendor/ralph-core/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
 
@@ -82,6 +86,8 @@ const warnedMax = new Set<string>()
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
+// The files userConfig `docs` lists for a rotated session (#420).
+let docs: string[] = []
 
 // Re-arms the native goal in the new session. Run from a timer: $.command.run
 // is refused or blocks inside some hooks (ADR 0003, H3 step 4).
@@ -304,6 +310,7 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
     const note = await handoffNote($, goal.condition)
     const handoff = renderHandoff(goal, key, io.now(), git, note)
     const n = await saveHandoff(io, handoff)
+    const packet = await packetFor($, key, goal)
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
     // A packet of placeholders would replace the conversation with nothing: keep it, as after a failed compaction.
     if ('error' in note) {
@@ -311,8 +318,8 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
       return await skipped(`the handoff writer failed: ${note.error}`)
     }
     // $ may cross into a function only at a call spelled out in full (the engine's rule).
-    if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, handoff, now, progress)
-    return await rotate($, key, goal, handoff, now, progress)
+    if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, packet, now, progress)
+    return await rotate($, key, goal, packet, now, progress)
   } catch (err) {
     rotationFailed(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
@@ -320,13 +327,22 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
   }
 }
 
+// What the rotated session starts from (vision §4.4): the built-in providers
+// (goal, the handoff just saved, read-only git state, the user's docs) within
+// the packet budget; a provider that fails is left out and logged.
+async function packetFor($: EngineInterface, key: string, goal: GoalRecord): Promise<string> {
+  const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
+  const ctx = { goal: { condition: goal.condition, state: goal.state }, sessionId: goal.sessionId, repoRoot: '.', totalBudgetTokens: PACKET_BUDGET_TOKENS }
+  return (await collectPacket(engineIO($), key, builtInProviders(run, docs), ctx)).text
+}
+
 // The Rotator (ADR 0003, H1): /compact through $.command.run (headless and
 // interactive alike), awaited here at turn.complete, the tested call site (M0
 // U7); our session.compact hook answers it with the packet. The handoff is on
 // disk before the compaction starts.
-async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
+async function rotate($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
   const io = engineIO($)
-  packet = rotationPacket(handoff, goal.rotations + 1)
+  packet = rotationPacket(sections, goal.rotations + 1)
   try {
     await $.command.run({ command: 'compact' })
     // Still set: no compaction reached our hook (skipped, or another plugin answered it).
@@ -355,9 +371,9 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
 // person types (#450: Ralph's own clear leaves no window for a /goal clear or
 // a pause to land in). The re-armed /goal starts the next turn itself, so a
 // verdict Ralph ended the turn on goes into the packet, not a resume prompt.
-async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
+async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
   const io = engineIO($)
-  const own: NonNullable<typeof clearing> = { key, packet: rotationPacket(handoff, goal.rotations + 1, { via: 'clear', verdict: resumeWith }) }
+  const own: NonNullable<typeof clearing> = { key, packet: rotationPacket(sections, goal.rotations + 1, { via: 'clear', verdict: resumeWith }) }
   clearing = own
   try {
     await $.command.run({ command: 'clear' })
@@ -423,6 +439,7 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
 export const register: Register = (on, options) => {
   // An invalid value turns rotation off (the goal is still kept) and says why, rather than failing the load.
   rotation = rotationConfig(options)
+  docs = parseDocsList(options.docs)
   failedRotation.clear()
   turnsSince.clear()
   unwritten.clear()

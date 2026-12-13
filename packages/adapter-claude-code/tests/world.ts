@@ -42,7 +42,8 @@ export const version = { version: '2.1.333 (Claude Code)', base: '2.1.333' as st
 export const fork: { text: string; reason?: string; prompts: string[] } = { text: '', prompts: [] }
 
 // The engine hands fs hooks absolute paths; tests name files from the repo root.
-const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : path)
+const rel = (path: string): string =>
+  path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : ([...files.keys()].find(key => !key.startsWith('/') && path.endsWith(`/${key}`)) ?? path)
 
 // The test's engine, so /compact can raise session.compact through the plugin as Claude Code does.
 let engineOf: Engine | undefined
@@ -166,6 +167,10 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     }
     const stdout = e.argv.includes('--show-toplevel')
       ? '/r\n'
+      : e.argv.includes('--is-inside-work-tree')
+        ? 'true\n'
+      : e.argv.includes('log')
+        ? `${repo.head} the last commit\n`
       : e.argv.includes('rev-parse')
         ? `${repo.head}\n`
       : e.argv.includes('diff')
