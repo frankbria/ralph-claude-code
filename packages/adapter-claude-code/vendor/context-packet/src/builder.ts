@@ -77,7 +77,7 @@ function cut(s: ContextSection, tokens: number): ContextSection {
 }
 
 /** One provider's section with its cap, or why there is none. Never throws, whatever the provider's getters do. */
-async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<{ section: ContextSection; cap: number } | string> {
+async function collect(io: IO, p: ContextProvider, id: string, ctx: PacketContext): Promise<{ section: ContextSection; cap: number } | string> {
   try {
     const cap = tokensOf(p.maxTokens)
     if (!(await p.isAvailable(io))) return 'unavailable'
@@ -85,7 +85,7 @@ async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<
     if (!section) return 'empty'
     // Read field by field (a class's getters survive), as text; an estimate that isn't a number (NaN, negative) is ignored.
     const { title, body, estTokens, freshness } = section
-    return { cap, section: { providerId: p.id, title: String(title), body: String(body), estTokens: estTokens >= 0 ? estTokens : 0, ...(freshness ? { freshness: String(freshness) } : {}) } }
+    return { cap, section: { providerId: id, title: String(title), body: String(body), estTokens: estTokens >= 0 ? estTokens : 0, ...(freshness ? { freshness: String(freshness) } : {}) } }
   } catch (err) {
     return `failed: ${describe(err)}`
   }
@@ -93,23 +93,35 @@ async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<
 
 /** Builds the packet from `providers` within `ctx.totalBudgetTokens`. Providers run concurrently; the result does not depend on their timing. */
 export async function buildPacket(io: IO, providers: readonly ContextProvider[], ctx: PacketContext): Promise<Packet> {
-  const ordered = [...providers].sort((a, b) => a.priority - b.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  // The budget is read before any provider runs, and each gets its own copy of ctx: none can change another's view or the budget.
-  let left = tokensOf(ctx.totalBudgetTokens)
-  const collected = await Promise.all(ordered.map(p => collect(io, p, { ...ctx, goal: { ...ctx.goal } })))
+  // Read once, field by field (class getters work), before any provider runs: none can change the budget or another's view.
+  const budget = tokensOf(ctx.totalBudgetTokens)
+  const { goal, sessionId, repoRoot } = ctx
+  const view = (): PacketContext => ({ goal: { condition: goal.condition, state: goal.state }, sessionId, repoRoot, totalBudgetTokens: budget })
+  // Each provider's id and priority, read once; a getter that throws makes that provider a failed one (filed by its position).
+  const metas = providers.map((p, n) => {
+    try {
+      const priority = Number(p.priority)
+      return { p, id: String(p.id), priority: Number.isNaN(priority) ? Number.POSITIVE_INFINITY : priority } // NaN would make the sort order depend on the input order
+    } catch (err) {
+      return { p, id: `provider ${n}`, priority: Number.POSITIVE_INFINITY, failed: `failed: ${describe(err)}` }
+    }
+  })
+  const ordered = metas.sort((a, b) => a.priority - b.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const collected = await Promise.all(ordered.map(m => ('failed' in m ? m.failed : collect(io, m.p, m.id, view()))))
   const sections: ContextSection[] = []
   const skipped: SkippedProvider[] = []
-  ordered.forEach((p, i) => {
+  let left = budget
+  ordered.forEach(({ id }, i) => {
     const got = collected[i] as Awaited<ReturnType<typeof collect>>
-    if (typeof got === 'string') return void skipped.push({ providerId: p.id, reason: got })
+    if (typeof got === 'string') return void skipped.push({ providerId: id, reason: got })
     const { section, cap } = got
     const capped = cut(section, cap)
     // A cut can still cost more than asked (a long title): such a section is left out, never let past a limit.
-    if (cost(capped) > cap) return void skipped.push({ providerId: p.id, reason: 'over-cap' })
+    if (cost(capped) > cap) return void skipped.push({ providerId: id, reason: 'over-cap' })
     // The blank line joining it to the one before costs a token (2 chars), so the packet text stays in budget.
     const room = left - (sections.length > 0 ? 1 : 0)
     const fitted = cost(capped) <= room ? capped : room >= MIN_SECTION_TOKENS ? cut(capped, room) : undefined
-    if (!fitted || cost(fitted) > room) return void skipped.push({ providerId: p.id, reason: 'over-budget' })
+    if (!fitted || cost(fitted) > room) return void skipped.push({ providerId: id, reason: 'over-budget' })
     sections.push({ ...fitted, estTokens: cost(fitted) })
     left = room - cost(fitted)
   })

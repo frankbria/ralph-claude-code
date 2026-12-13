@@ -210,3 +210,22 @@ test('a fence in text with bare CR line endings is still closed by a cut', async
   const packet = await buildPacket(io, [provider('a', 1, body, { maxTokens: 60 })], ctx())
   assert.match(packet.sections[0]?.body ?? '', /\n```\n\n… \(cut to fit 60 tokens\)$/)
 })
+
+test('a provider whose id or priority getter throws is skipped as failed, by position; the rest still build', async () => {
+  const bad = provider('bad', 1, 'x')
+  Object.defineProperty(bad, 'priority', { get: () => { throw new Error('no config') } })
+  const packet = await buildPacket(io, [provider('a', 2, 'ok'), bad], ctx())
+  assert.deepEqual(packet.skipped, [{ providerId: 'provider 1', reason: 'failed: Error: no config' }])
+  assert.deepEqual(packet.sections.map(s => s.providerId), ['a'])
+})
+
+test('a goal given as a class instance with getters reaches the providers whole', async () => {
+  class Goal {
+    get condition() { return 'from a getter' }
+    get state() { return 'active' as const }
+  }
+  const seen: string[] = []
+  const p = provider('a', 1, 'x', { collect: async (_io, c) => (seen.push(`${c.goal.condition}/${c.goal.state}`), null) })
+  await buildPacket(io, [p], { ...ctx(), goal: new Goal() })
+  assert.deepEqual(seen, ['from a getter/active'])
+})
