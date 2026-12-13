@@ -96,7 +96,7 @@ jobs:
           exit 1
         fi
 
-    - name: context-packet builds and packs (nothing is published)
+    - name: context-packet builds and packs (CI never publishes)
       run: |
         npm run build:packet
         cd packages/context-packet && npm pack --dry-run
