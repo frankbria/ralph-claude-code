@@ -133,8 +133,8 @@ async function refreshStatus($: EngineInterface, key: string, goal?: GoalRecord)
   $.ui.status(statusLine(goal ?? (await goalFor(engineIO($), key)), await usage($)))
 }
 
-// Read-only git, with the repository's own fsmonitor hook off: Ralph runs git unasked, at a turn's end.
-const GIT = ['git', '-c', 'core.fsmonitor=false']
+// Read-only git, with the repository's own fsmonitor hook off and no optional index refresh (no index.lock to collide with the agent's own git): Ralph runs git unasked, at a turn's end.
+const GIT = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false']
 
 // `git status` at the boundary, for the handoff: read-only, the one process Ralph runs (vision §8).
 async function gitStatus($: EngineInterface): Promise<GitStatus> {
@@ -224,7 +224,7 @@ async function contentHashes($: EngineInterface, run: Run, paths: string[]): Pro
   const top = await run([...GIT, 'rev-parse', '--show-toplevel'])
   if (top.exitCode !== 0) return undefined
   const root = top.stdout.replace(/\n$/, '') // a folder name may end in a space
-  const stats = paths.length <= MAX_ONE_BY_ONE ? await Promise.all(paths.map(p => $.fs.stat(`${root}/${p}`, { resolve: true }).catch(() => undefined))) : []
+  const stats = paths.length <= MAX_ONE_BY_ONE ? await Promise.all(paths.map(p => $.fs.stat(`${root}/${p}`, { resolve: true }).catch(() => $.fs.stat(`${root}/${p}`).catch(() => undefined)))) : []
   const links = paths.flatMap((p, i) => (stats[i]?.isLink ? [`${p}\0link:${stats[i]?.realPath ?? '-'}\n`] : []))
   const files = paths.filter((_, i) => !stats[i]?.isLink)
   // --stdin-paths reads a line per path and unquotes a leading quote: such a name goes through argv instead (#452).
