@@ -24,7 +24,7 @@ export function versionAtLeast(base: string | undefined, min: string): boolean {
  * progress must be shown again (vision §3). `via: 'clear'` (H3): the session
  * was cleared and the goal re-armed, so its last check's `verdict` comes too.
  */
-export function rotationPacket(sections: string, rotation: number, options: { via?: 'compact' | 'clear'; verdict?: string } = {}): string {
+export function rotationPacket(sections: string, rotation: number, options: { via?: 'compact' | 'clear'; verdict?: string; evidence?: string } = {}): string {
   const lead =
     options.via === 'clear'
       ? `Ralph rotated this session's context (rotation ${rotation}) by clearing it to keep it small: the handoff note and context below stand for the conversation so far, and Ralph re-armed the /goal with the same condition. Keep working toward it.`
@@ -33,7 +33,16 @@ export function rotationPacket(sections: string, rotation: number, options: { vi
     lead,
     ...(options.verdict ? ['', `The goal's last check said: ${options.verdict}`] : []),
     '',
-    'First, rerun the commands under "3. Evidence to re-surface" and show their output, so the goal\'s evaluator sees the current progress. Then continue from "4. In flight" and "5. Next steps". Do not retry anything under "6. Dead ends".',
+    // #421: the commands themselves lead, so the first step after a rotation reruns them.
+    ...(options.evidence
+      ? [
+          'First, rerun these commands from "3. Evidence to re-surface" and show their output, so the goal\'s evaluator sees the current progress again (it judges only what this conversation shows):',
+          '',
+          options.evidence,
+          '',
+          'Then continue from "4. In flight" and "5. Next steps". Do not retry anything under "6. Dead ends".',
+        ]
+      : ['First, rerun the commands under "3. Evidence to re-surface" and show their output, so the goal\'s evaluator sees the current progress. Then continue from "4. In flight" and "5. Next steps". Do not retry anything under "6. Dead ends".']),
     '',
     sections,
   ].join('\n')

@@ -113,6 +113,25 @@ export function parseHandoff(text: string, notFences: ReadonlySet<number> = new 
 /** Model text made safe to keep: control characters but tab and newline as `?`. */
 const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?')
 
+/**
+ * Section 3, *Evidence to re-surface*, of the fork's reply, as the packet's
+ * preamble quotes it (#421): cleaned, a fence it leaves open closed;
+ * undefined when the fork failed, left it out or wrote "none".
+ */
+export function evidenceOf(note: HandoffNote): string | undefined {
+  // Only blank lines before and whitespace after go: the first line's indent (an indented code block) stays.
+  const text = 'text' in note ? parseHandoff(note.text).get(3)?.replace(/^(?:[ \t]*\n)+/, '').trimEnd() : undefined
+  if (!text || /^none\.?$/i.test(text.trim()) || text.trim().startsWith('(not written')) return undefined
+  const quoted = closeFences(clean(text))
+  if (quoted.length <= MAX_EVIDENCE_CHARS) return quoted // measured as quoted: a closing fence counts too
+  // Too long to quote ahead of everything else. Never cut: a cut can split a command (a heredoc, a quoted script, a
+  // continued line) and shell can't be parsed here. Point at the copy in this same packet, never the shared file.
+  return '(too long to quote here: rerun the commands under "3. Evidence to re-surface" in the Handoff section below)'
+}
+
+/** The most of section 3 the rehydration prompt quotes (about 1K tokens). */
+export const MAX_EVIDENCE_CHARS = 4_000
+
 /** The handoff note for `goal`: all seven sections, then the repository state. */
 export function renderHandoff(goal: GoalRecord, key: string, at: string, git: GitStatus, note: HandoffNote): string {
   const sections = 'text' in note ? parseHandoff(note.text) : new Map<number, string>()

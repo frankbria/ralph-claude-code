@@ -39,6 +39,7 @@ import {
   parseHandoff,
   saveHandoff,
   type HandoffNote,
+  evidenceOf,
   builtInProviders,
   collectPacket,
   PACKET_BUDGET_TOKENS,
@@ -335,8 +336,9 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
       return await skipped('the handoff is over its share of the packet (12K tokens) and would be cut')
     }
     // $ may cross into a function only at a call spelled out in full (the engine's rule).
-    if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, packet, now, progress)
-    return await rotate($, key, goal, packet, now, progress)
+    const evidence = evidenceOf(note)
+    if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, packet, now, progress, evidence)
+    return await rotate($, key, goal, packet, now, progress, evidence)
   } catch (err) {
     rotationFailed(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
@@ -373,9 +375,9 @@ function docsGuard($: EngineInterface): DocCheck {
 // interactive alike), awaited here at turn.complete, the tested call site (M0
 // U7); our session.compact hook answers it with the packet. The handoff is on
 // disk before the compaction starts.
-async function rotate($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
+async function rotate($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined, evidence: string | undefined): Promise<boolean> {
   const io = engineIO($)
-  packet = rotationPacket(sections, goal.rotations + 1)
+  packet = rotationPacket(sections, goal.rotations + 1, { evidence })
   try {
     await $.command.run({ command: 'compact' })
     // Still set: no compaction reached our hook (skipped, or another plugin answered it).
@@ -404,9 +406,9 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, section
 // person types (#450: Ralph's own clear leaves no window for a /goal clear or
 // a pause to land in). The re-armed /goal starts the next turn itself, so a
 // verdict Ralph ended the turn on goes into the packet, not a resume prompt.
-async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
+async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined, evidence: string | undefined): Promise<boolean> {
   const io = engineIO($)
-  const own: NonNullable<typeof clearing> = { key, packet: rotationPacket(sections, goal.rotations + 1, { via: 'clear', verdict: resumeWith }) }
+  const own: NonNullable<typeof clearing> = { key, packet: rotationPacket(sections, goal.rotations + 1, { via: 'clear', verdict: resumeWith, evidence }) }
   clearing = own
   try {
     await $.command.run({ command: 'clear' })

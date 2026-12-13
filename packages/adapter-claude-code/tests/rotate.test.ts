@@ -48,7 +48,7 @@ test('the compaction answers with the packet: re-surface evidence first, never r
   const packet = compaction?.messages[0]?.text ?? ''
   expect(packet).not.toContain('core summary')
   expect(packet).toMatch(/^Ralph rotated this session's context \(rotation 1\)/)
-  expect(packet).toContain('First, rerun the commands under "3. Evidence to re-surface"')
+  expect(packet).toContain('First, rerun these commands from "3. Evidence to re-surface"')
   expect(packet).toContain('Do not retry anything under "6. Dead ends"')
   expect(packet).toContain(`## 6. Dead ends\n\n${DEAD_END}`)
   expect(packet).toContain(`## 1. Goal\n\n    ${C}`)
@@ -350,4 +350,20 @@ test('a handoff too big for its share of the packet is not cut and rotated: the 
 
   expect(compactions).toHaveLength(0)
   expect(events().find(e => e.event === 'rotation-skipped')).toEqual(expect.objectContaining({ reason: 'the handoff is over its share of the packet (12K tokens) and would be cut' }))
+})
+
+// #421: the rehydration prompt leads with the evidence commands from the handoff.
+test('the packet opens by quoting the evidence commands from the handoff, before the handoff itself', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  fork.text = '## 3. Evidence to re-surface\n- `npm test -- test/auth`\n- `git log --oneline -3`\n## 6. Dead ends\nnone'
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  const first = packet.indexOf('First, rerun these commands from "3. Evidence to re-surface"')
+  expect(first).toBeGreaterThan(0)
+  expect(packet.indexOf('- `npm test -- test/auth`\n- `git log --oneline -3`')).toBeGreaterThan(first)
+  expect(packet.indexOf('- `npm test -- test/auth`')).toBeLessThan(packet.indexOf('## Handoff'))
 })
