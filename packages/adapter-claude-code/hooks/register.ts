@@ -40,6 +40,10 @@ import {
   saveHandoff,
   type HandoffNote,
   evidenceOf,
+  display,
+  HANDOFF_FILE,
+  lintGoal,
+  packetPreview,
   builtInProviders,
   collectPacket,
   PACKET_BUDGET_TOKENS,
@@ -47,11 +51,11 @@ import {
   type SavedHandoff,
   type DocCheck,
 } from '../vendor/ralph-core/src/index.ts'
-import type { Packet } from '../vendor/context-packet/src/index.ts'
+import { buildPacket, type Packet } from '../vendor/context-packet/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
 
 const AGENT = 'claude-code'
-const USAGE = 'usage: /ralph status | pause | resume'
+const USAGE = 'usage: /ralph status | pause | resume | packet | lint-goal [condition]'
 
 // A /clear raises session.end (old id) then classic.SessionStart (new id),
 // 11–173 ms apart (M0 U4). The old session's goal, as Ralph and its
@@ -351,7 +355,7 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
 // the packet budget; a provider that fails is left out and logged.
 async function packetFor($: EngineInterface, key: string, goal: GoalRecord, handoff?: SavedHandoff): Promise<Packet> {
   const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
-  const ctx = { goal: { condition: goal.condition, state: goal.state }, sessionId: goal.sessionId, repoRoot: '.', totalBudgetTokens: PACKET_BUDGET_TOKENS }
+  const ctx = packetContext(goal)
   return await collectPacket(engineIO($), key, builtInProviders(run, docs, { handoff, checkDoc: docsGuard($) }), ctx)
 }
 
@@ -369,6 +373,32 @@ function docsGuard($: EngineInterface): DocCheck {
     if (top === undefined || file.realPath === undefined || !file.realPath.startsWith(`${top}/`)) return 'it leads outside the project'
     return file.size > MAX_DOC_BYTES ? 'it is over 1 MiB' : undefined
   }
+}
+
+const packetContext = (goal: GoalRecord) => ({ goal: { condition: goal.condition, state: goal.state }, sessionId: goal.sessionId, repoRoot: '.', totalBudgetTokens: PACKET_BUDGET_TOKENS })
+
+// /ralph packet (#422): the packet a rotation would inject now, from the last
+// handoff on disk (a rotation writes a new one first), with each section's
+// token count. Built without logging: a preview is not a rotation.
+async function packetCommand($: EngineInterface, key: string): Promise<string> {
+  const io = engineIO($)
+  const goal = await goalFor(io, key)
+  if (!goal) return 'no goal recorded for this session'
+  const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
+  const built = await buildPacket(io, builtInProviders(run, docs, { checkDoc: docsGuard($) }), packetContext(goal))
+  const handoff = await io.read(HANDOFF_FILE).catch(() => null)
+  const via = 'config' in rotation && rotation.config.by === 'clear' ? 'clear' : 'compact'
+  const full = rotationPacket(built.text, goal.rotations + 1, { via, evidence: handoff ? evidenceOf({ text: handoff.text }) : undefined })
+  return packetPreview(full, built, PACKET_BUDGET_TOKENS)
+}
+
+// /ralph lint-goal [condition] (#422): phrases that make a condition depend on history.
+async function lintCommand($: EngineInterface, key: string, given: string): Promise<string> {
+  const condition = given || (await goalFor(engineIO($), key))?.condition
+  if (!condition) return 'no goal recorded for this session: /ralph lint-goal <condition> checks one before you set it'
+  const warnings = lintGoal(condition)
+  if (warnings.length === 0) return 'lint-goal: no phrase that depends on history; the evaluator can check this condition after a rotation'
+  return [`lint-goal: ${warnings.length} warning${warnings.length > 1 ? 's' : ''}`, ...warnings.map(w => `- "${display(w.phrase)}" ${w.why}`)].join('\n')
 }
 
 // The Rotator (ADR 0003, H1): /compact through $.command.run (headless and
@@ -439,9 +469,11 @@ async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, 
   return true
 }
 
-async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
+async function ralphCommand($: EngineInterface, sub: string, rest: string): Promise<string> {
   const io = engineIO($)
   const key = sessionKey(AGENT, await $.session.id())
+  if (sub === 'packet') return packetCommand($, key)
+  if (sub === 'lint-goal') return lintCommand($, key, rest)
   if (sub === 'status') {
     // A settle that can't be written (read-only .ralph/) still leaves a report.
     const goal = await settledGoal($, key).catch(() => goalFor(io, key))
@@ -483,8 +515,8 @@ export const register: Register = (on, options) => {
     if ('error' in rotation) $.ui.toast(`ralph: rotation is off: ${rotation.error}`)
     await $.command.register({
       name: 'ralph',
-      description: 'Ralph, the /goal companion: status, pause or resume the goal it keeps',
-      argumentHint: 'status | pause | resume',
+      description: 'Ralph, the /goal companion: status, pause or resume the goal it keeps; preview the rotation packet; lint a goal condition',
+      argumentHint: 'status | pause | resume | packet | lint-goal [condition]',
     })
     // The id lookup sits inside the catch too, so a failed lookup is not a failed hook
     // (the engine would skip the hook and go on, but log it as failed).
@@ -642,8 +674,9 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'ralph' }, async ($, e) => {
-    const sub = e.args.trim().split(/\s+/)[0] || 'status'
-    if (!['status', 'pause', 'resume'].includes(sub)) return { text: `unknown subcommand "${sub}"\n${USAGE}` }
-    return { text: await ralphCommand($, sub) }
+    const args = e.args.trim()
+    const sub = args.split(/\s+/)[0] || 'status'
+    if (!['status', 'pause', 'resume', 'packet', 'lint-goal'].includes(sub)) return { text: `unknown subcommand "${sub}"\n${USAGE}` }
+    return { text: await ralphCommand($, sub, args.slice(sub.length).trim()) }
   })
 }

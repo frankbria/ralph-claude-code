@@ -151,6 +151,11 @@ Private, not published.
 - **Packet** (`collectPacket(io, key, providers, ctx)`): `buildPacket` from
   context-packet, with each `failed: …` provider appended to the event log as
   `provider-failed` (`provider`, `reason`; a lost line never stops the packet).
+- **Checks** (#422): `lintGoal(condition)` → `{ phrase, why }[]`, the phrases
+  that make a condition depend on history (past actions, "again"/"remaining"
+  and the like, open ends that wait on the person), in order;
+  `packetPreview(full, packet, budget)` is `/ralph packet`'s text: the token
+  count per section, what was left out, then `full` verbatim.
 - **Display**: `display()` turns control characters into `?`; every report
   passes goal text through it, since `.ralph/` may be committed.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
@@ -160,7 +165,7 @@ Private, not published.
   `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`, `DEFAULT_ROTATION`,
   `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`, `boundarySkip`, `HANDOFF_FILE`, `HANDOFF_DIR`, `HANDOFF_ARCHIVE_MAX`,
-  `HANDOFF_SECTIONS`, `handoffPrompt`, `parseHandoff`, `renderHandoff`, `gitStatusSection`, `saveHandoff`, `collectPacket`, `goalProvider`, `handoffProvider`, `gitStateProvider`, `GIT_READ_ONLY`, `docsProvider`, `parseDocsList`, `builtInProviders`, `PACKET_BUDGET_TOKENS`.
+  `HANDOFF_SECTIONS`, `handoffPrompt`, `parseHandoff`, `renderHandoff`, `gitStatusSection`, `saveHandoff`, `collectPacket`, `goalProvider`, `handoffProvider`, `gitStateProvider`, `GIT_READ_ONLY`, `docsProvider`, `parseDocsList`, `builtInProviders`, `PACKET_BUDGET_TOKENS`, `evidenceOf`, `lintGoal`, `packetPreview`.
 
 ## Tests
 
