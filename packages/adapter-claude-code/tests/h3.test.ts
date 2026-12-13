@@ -96,6 +96,24 @@ test('a refused /clear counts no rotation, keeps the goal where it was, and says
   expect(toasts.at(-1)).toContain('ralph: could not rotate the context')
 })
 
+test('after a failed H3 rotation the next goal checks keep blocking, then it is retried after minTurnsBetweenRotations checks', H3, async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  nativeStop.block = UNMET
+  context.tokens = 650_000
+  engine.refuse = 'clear'
+  await $.classic.Stop(stopEvent)
+  await $.turn.complete(turnEnd)
+  engine.refuse = undefined
+
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+  expect((await $.classic.Stop(stopEvent)).block).toBe(UNMET)
+  expect((await $.classic.Stop(stopEvent)).block).toBe(undefined) // the 3rd check since the failure
+  await $.turn.complete(turnEnd)
+
+  expect(goals()['claude-code:s1~1']).toEqual(expect.objectContaining({ state: 'active', rotations: 1 }))
+})
+
 test('a re-arm refused after the clear keeps needsRearm; /ralph resume re-arms it', H3, async ($, on) => {
   const clock = world(on, {}, $)
   await $.command.run(slash('goal', C))

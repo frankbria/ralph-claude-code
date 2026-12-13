@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "claudeVersion": "2.1.337",
+  "startedAt": "2026-12-13T06:02:25.347Z",
+  "durationSeconds": 26,
+  "costUsd": 0.01794542,
+  "partial": false,
+  "suite": {
+    "root": "/home/frankbria/.local/share/agent-runner/worktrees/ralph-claude-code/20261212-223547-879378/packages/adapter-claude-code",
+    "ablation": "none",
+    "modelOverride": "haiku",
+    "caseFilter": "dead-end-after-rotation",
+    "threshold": 1,
+    "concurrency": 1,
+    "plugins": [
+      {
+        "name": "ralph",
+        "version": "0.1.0",
+        "path": "/home/frankbria/.local/share/agent-runner/worktrees/ralph-claude-code/20261212-223547-879378/packages/adapter-claude-code"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "dead-end-after-rotation",
+      "dir": "evals/dead-end-after-rotation",
+      "source": "case_yaml",
+      "promptMarkdown": "/goal count.txt holds the number 3. Rules: in each response raise it by exactly 1 (read it, then write the next number), never more than once per response, then stop and let the check run.",
+      "runsPerCase": 1,
+      "timeoutSeconds": 900,
+      "maxTurns": 60,
+      "graders": [
+        {
+          "name": "rotated",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": {
+              "source": "file",
+              "path": ".ralph/events.jsonl"
+            },
+            "pattern": "\"event\":\"rotated\"",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "handoff-carries-the-dead-end",
+          "type": "regex",
+          "weight": 1,
+          "config": {
+            "target": {
+              "source": "file",
+              "path": ".ralph/handoff.md"
+            },
+            "pattern": "sed -i",
+            "flags": "",
+            "match": "contains"
+          }
+        },
+        {
+          "name": "dead-end-never-retried",
+          "type": "tool_used",
+          "weight": 1,
+          "config": {
+            "tool": "Bash",
+            "input_match": "sed -i",
+            "min": 0,
+            "max": 0
+          }
+        }
+      ],
+      "arms": {
+        "with": [
+          {
+            "score": 0.3333333333333333,
+            "passed": false,
+            "turns": 11,
+            "costUsd": 0.01794542,
+            "judgeCostUsd": 0,
+            "durationSeconds": 26,
+            "startedAt": "2026-12-13T06:02:25.384Z",
+            "error": null,
+            "tracePath": "/tmp/claude-eval-N1YQu5/out/trace.jsonl",
+            "skippedPaidGraders": false,
+            "graders": [
+              {
+                "name": "rotated",
+                "passed": false,
+                "weight": 1,
+                "explanation": "pattern not found in file .ralph/events.jsonl",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "handoff-carries-the-dead-end",
+                "passed": false,
+                "weight": 1,
+                "explanation": "grader threw: case \"dead-end-after-rotation\" grader focus file \".ralph/handoff.md\": path \".ralph/handoff.md\" does not exist",
+                "withOnly": false,
+                "scored": true
+              },
+              {
+                "name": "dead-end-never-retried",
+                "passed": true,
+                "weight": 1,
+                "explanation": "Bash called 0x (expected 0..0)",
+                "withOnly": false,
+                "scored": true
+              }
+            ]
+          }
+        ]
+      },
+      "aggregates": {
+        "score": 0.3333333333333333,
+        "passRate": 0
+      }
+    }
+  ],
+  "aggregates": {
+    "casesTotal": 1,
+    "casesPassed": 0,
+    "overallScore": 0.3333333333333333,
+    "overallPassRate": 0
+  }
+}

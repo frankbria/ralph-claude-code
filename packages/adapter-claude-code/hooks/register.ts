@@ -161,6 +161,14 @@ async function handoffNote($: EngineInterface, condition: string): Promise<Hando
 // the threshold, and only at a clean boundary (vision §4.1), it writes the
 // handoff and rotates. Resolves to whether it rotated.
 // Why a due rotation can't run now (unclean boundary, a loop guard), or undefined.
+// After a failed rotation. H1 stops ending /goal turns until a rotation succeeds at an
+// ordinary turn end. H3 never rotates there (monitor), so it would never recover:
+// it waits minTurnsBetweenRotations goal checks instead, then tries again.
+function rotationFailed(key: string): void {
+  if ('config' in rotation && rotation.config.by === 'clear') turnsSince.set(key, 0)
+  else failedRotation.add(key)
+}
+
 function forgetGuards(key: string): void {
   turnsSince.delete(key)
   warnedMax.delete(key)
@@ -273,14 +281,14 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
     // A packet of placeholders would replace the conversation with nothing: keep it, as after a failed compaction.
     if ('error' in note) {
-      failedRotation.add(key)
+      rotationFailed(key)
       return await skipped(`the handoff writer failed: ${note.error}`)
     }
     // $ may cross into a function only at a call spelled out in full (the engine's rule).
     if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, handoff, now, progress)
     return await rotate($, key, goal, handoff, now, progress)
   } catch (err) {
-    failedRotation.add(key)
+    rotationFailed(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
     return false
   }
@@ -298,7 +306,7 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
     // Still set: no compaction reached our hook (skipped, or another plugin answered it).
     if (packet !== undefined) throw new Error('the compaction did not reach Ralph (skipped or answered elsewhere)')
   } catch (err) {
-    failedRotation.add(key)
+    rotationFailed(key)
     $.ui.toast(`ralph: could not rotate the context: ${String(err)}`)
     await appendEvent(io, { event: 'failed', key, during: 'rotate', reason: String(err) }).catch(() => undefined)
     return false
@@ -330,7 +338,7 @@ async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, 
   try {
     await $.command.run({ command: 'clear' })
   } catch (err) {
-    failedRotation.add(key)
+    rotationFailed(key)
     $.ui.toast(`ralph: could not rotate the context: ${String(err)}`)
     await appendEvent(io, { event: 'failed', key, during: 'rotate', reason: String(err) }).catch(() => undefined)
     return false

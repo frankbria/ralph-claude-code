@@ -53,7 +53,10 @@ is sent. The count, the loop guards and the no-progress pause work as for
 H1; the event log shows `carried`, `rotated` (with `via: clear`), `rearmed`.
 The re-armed native goal is a new one: its clock and turn count start over
 (M0 U3). A refused `/clear` is toasted and logged `failed` (`during:
-rotate`), nothing moves; a re-arm refused after the clear keeps `needsRearm`
+rotate`), nothing moves, and the rotation is tried again after
+`minTurnsBetweenRotations` goal checks (H1 instead waits for a rotation at an
+ordinary turn end, which H3 never makes; with 0 it retries at every check,
+a fork each time); a re-arm refused after the clear keeps `needsRearm`
 (toast, status) and `/ralph resume` re-arms it.
 
 **No-progress pause** (not a setting): when a rotation is due and the
