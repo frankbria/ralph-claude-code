@@ -271,3 +271,54 @@ test('a submodule with edits of its own leaves the fingerprint unknown: never a 
   expect(compactions).toHaveLength(4)
   expect(goals()[S1]?.state).toBe('active')
 })
+
+// #452: the fingerprint's edge cases left from #418's review.
+async function threeEdits($: Engine, set: (v: string) => void) {
+  for (const v of ['v1', 'v2', 'v3', 'v4']) {
+    set(v)
+    await rotateThen($, 3)
+  }
+}
+
+test('edits to a file whose name has a newline, or starts with a quote, are progress', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await threeEdits($, v => (repo.untracked = { '"quoted.txt': v, 'two\nlines.txt': v }))
+
+  expect(compactions).toHaveLength(4)
+  expect(goals()[S1]?.state).toBe('active')
+})
+
+test('re-pointing a symlink between byte-identical files is progress: a link counts by where it leads', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  repo.untracked = { a: 'same', b: 'same', c: 'same', d: 'same' }
+  await threeEdits($, v => (repo.modified = { link: `LINK:${({ v1: 'a', v2: 'b', v3: 'c', v4: 'd' } as Record<string, string>)[v]}` }))
+
+  expect(compactions).toHaveLength(4)
+  expect(goals()[S1]?.state).toBe('active')
+})
+
+test('a changed file Ralph cannot read counts by its size: a new size is progress', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  await threeEdits($, v => (repo.modified = { 'secret.bin': `UNREADABLE:${v.length * Number(v.slice(1))}` }))
+
+  expect(compactions).toHaveLength(4)
+  expect(goals()[S1]?.state).toBe('active')
+})
+
+test('a rotation whose count cannot be written still counts toward maxRotations', { options: { maxRotations: 1, minTurnsBetweenRotations: 0 } }, async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  engine.readOnlyPath = '.ralph/goal.json'
+  await rotateThen($, 0) // compacted; writing the count fails
+  expect(events().some(e => e.event === 'failed' && e.during === 'record-rotation')).toBe(true)
+  repo.head = 'c2'
+
+  context.tokens = 650_000
+  await endTurn($)
+
+  expect(compactions).toHaveLength(1)
+  expect(skips()).toEqual(['max-rotations (1)'])
+})

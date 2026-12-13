@@ -61,7 +61,7 @@ a fork each time); a re-arm refused after the clear keeps `needsRearm`
 
 **No-progress pause** (not a setting): when a rotation is due and the
 repository is unchanged since the last rotation (same `HEAD`, `git status`
-the staged blobs (`git diff --cached --raw`) and the content of every changed or untracked file (`git hash-object --no-filters`), leaving out Ralph's own `.ralph/` files; a repository with no commit yet counts too), for the second rotation in a row, Ralph pauses the goal
+the staged blobs (`git diff --cached --raw`) and the content of every changed or untracked file (`git hash-object --no-filters`; a name with a newline or a leading quote is hashed on its own, by argument), leaving out Ralph's own `.ralph/` files; with up to 100 changed files, a symbolic link counts by where it leads (`$.fs.stat` `realPath`; a dangling one by its being dangling) and a file git can't read by its size and modification time (#452); a repository with no commit yet counts too), for the second rotation in a row, Ralph pauses the goal
 instead of rotating: a toast, the status line `goal paused (no progress)`, a
 `paused` event with `reason: no progress`. The native `/goal` keeps running;
 `/ralph resume` rotates again with the count started over. Outside a git
@@ -89,7 +89,7 @@ line when the session has no goal. Redrawn on `/goal`, `/ralph`, `/clear`,
 
 It reads and writes files only under `.ralph/` through `$.fs` (writes are
 compare-and-swap, so two sessions in one repo never lose each other's goal), makes no network calls of its own (the handoff
-writer is a `$.model.fork` of the session's model), runs read-only git only (`git status`, `git rev-parse HEAD`, `git diff --cached --raw`, `git rev-parse --show-toplevel`, `git hash-object --no-filters --stdin-paths` from the repository root, file by file when the batch fails on a dangling symlink or a submodule, whose checked-out commit stands in for its content; all repository-wide, whatever folder the session started in) for the handoff and the no-progress guard (with `-c core.fsmonitor=false`, `--no-ext-diff --no-textconv`, no working-tree diff, and files hashed with `--no-filters`, so no fsmonitor hook, external diff or textconv runs, and none of Ralph's own reads runs a clean filter; `git status` itself may still run one, as git does for any status), and never approves a tool call (vision §8).
+writer is a `$.model.fork` of the session's model), looks at the metadata (`$.fs.stat`) of up to 100 changed files, runs read-only git only (`git status`, `git rev-parse HEAD`, `git diff --cached --raw`, `git rev-parse --show-toplevel`, `git hash-object --no-filters --stdin-paths` from the repository root, file by file when the batch fails on a dangling symlink or a submodule, whose checked-out commit stands in for its content; all repository-wide, whatever folder the session started in) for the handoff and the no-progress guard (with `-c core.fsmonitor=false`, `--no-ext-diff --no-textconv`, no working-tree diff, and files hashed with `--no-filters`, so no fsmonitor hook, external diff or textconv runs, and none of Ralph's own reads runs a clean filter; `git status` itself may still run one, as git does for any status), and never approves a tool call (vision §8).
 
 ## Known limits
 
@@ -110,6 +110,14 @@ writer is a `$.model.fork` of the session's model), runs read-only git only (`gi
 - In a `/goal` run, a rotation shows as the turn ending and a prompt from
   the ralph plugin starting the next one; the native goal's own block count
   starts over with it.
+- The no-progress fingerprint (#452): past 100 changed files a symbolic link
+  counts by its target's content and an unreadable file leaves the guard off
+  for that rotation; re-pointing a dangling link to another missing target
+  looks unchanged. `git status` itself may run a clean filter, as git does for
+  any status (it refreshes stat-dirty entries); Ralph's own reads run none.
+- A rotation whose count can't be written to `goal.json` (logged `failed`,
+  `during: record-rotation`) is still counted toward `maxRotations` in memory
+  until the session ends or the module reloads.
 - After a failed rotation (`failed`, toasted), Ralph stops ending `/goal`
   turns to rotate until a rotation succeeds at an ordinary turn end or the
   session restarts, so a failure can't repeat at every goal check.
