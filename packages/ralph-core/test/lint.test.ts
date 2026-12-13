@@ -13,10 +13,15 @@ test('lint-goal: a condition that depends on history is flagged, with the phrase
   assert.deepEqual(phrases('once you have finished the refactor, docs are updated'), ['once you have finished'])
   assert.deepEqual(phrases('the bug you fixed earlier stays fixed'), ['you fixed', 'earlier'])
   assert.deepEqual(phrases('no test is skipped anymore, as before'), ['anymore', 'as before'])
+  assert.deepEqual(phrases('when you finished the refactor, docs build'), ['when you finished'])
+})
+
+test('lint-goal: overlapping phrases are reported once, the longest', () => {
+  assert.deepEqual(phrases('after you fixed the parser, its tests pass'), ['after you fixed'])
 })
 
 test('lint-goal: a checkable end state passes', () => {
-  for (const ok of ['all 40 call sites use the new API and npm run build exits 0', 'every test in test/auth passes', 'count.txt holds the number 3', 'README documents the --sandbox flag']) {
+  for (const ok of ['all 40 call sites use the new API and npm run build exits 0', 'every test in test/auth passes', 'count.txt holds the number 3', 'README documents the --sandbox flag', 'the app starts when loading the config fails', 'exit 0 when building in release mode']) {
     assert.deepEqual(lintGoal(ok), [], ok)
   }
 })
