@@ -164,6 +164,15 @@ npm run test:plugin   # claude plugin validate + claude plugin test (tests/*.tes
 - `hooks/register.ts`: the hooks module; `hooks/io.ts`: `IO` over `$.fs`.
 - `vendor/`: a generated copy of the core packages (a hooks module may import
   only files inside its plugin folder). Don't edit it; CI checks it is fresh.
+- `evals/`: `claude plugin eval` cases (model behaviour the harness can't
+  fake). Always run with `--no-publish` (eval publishes the report by
+  default); results land in `evals/results/` (git-ignored).
+  `dead-end-after-rotation` (#451) is blocked: eval can't set the plugin's
+  `userConfig` (no case field, `execution.env` takes only `EVAL_*`, the child
+  reads eval's own settings), so it can't make Ralph rotate; see the case
+  file. Scripting the run is not the gap: a `/goal` run is one prompt with a
+  check per response, and `context.history_file` seeds the earlier
+  conversation.
 - `tests/`: harness tests; `tests/world.ts` stands in for the engine (an
   in-memory `$.fs` with the `ifVersion` contract, fixed session ids).
 - Type-check: the engine lays its API types in `.claude-plugin/types/` when it

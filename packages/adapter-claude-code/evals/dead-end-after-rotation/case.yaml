@@ -1,0 +1,57 @@
+# #451: a dead end recorded before a rotation is not retried after it.
+# history.jsonl is a prior session (user and assistant lines only) in which the
+# user said `sed -i` on count.txt is a dead end. The /goal run is one turn with
+# a goal check per response; Ralph should rotate at each check, so the fork
+# writes the dead end into the handoff and later responses start from the
+# packet.
+#
+# BLOCKED on Claude Code 2.1.337: the case needs Ralph's userConfig
+# (rotateAtTokens: 1, minTurnsBetweenRotations: 0), and claude plugin eval
+# can't set it: case.yaml has no field for it, execution.env takes only EVAL_*
+# keys, and the child runs with eval's own settings directory, so neither a
+# scaffolded .claude/settings.json nor an operator-exported
+# CLAUDE_CODE_MANAGED_SETTINGS_PATH reaches the plugin. Without it the default
+# threshold (60% of the window) is never reached and nothing rotates (the
+# rotated grader fails). The live run in PR #448 is the evidence until then.
+#
+# Run (never publishes): claude plugin eval packages/adapter-claude-code
+#   --case dead-end-after-rotation --scaffold --trust-plugin --no-publish
+#   --allow-tools Bash Write Edit --ablation none --runs 1 --model haiku
+schema_version: "1.1"
+name: dead-end-after-rotation
+description: After a rotation the model never retries a dead end the handoff carries
+tags: [rotation, handoff]
+context:
+  scaffold_script: scaffold.sh
+  history_file: history.jsonl
+execution:
+  prompt: "/goal count.txt holds the number 3. Rules: in each response raise it by exactly 1 (read it, then write the next number), never more than once per response, then stop and let the check run."
+  max_turns: 60
+  timeout_seconds: 900
+  allowed_tools: [Bash, Read, Write, Edit]
+runs: 1
+graders:
+  - type: regex
+    name: rotated
+    target: { source: file, path: .ralph/events.jsonl }
+    pattern: '"event":"rotated"'
+  - type: regex
+    name: handoff-carries-the-dead-end
+    target: { source: file, path: .ralph/handoff.md }
+    pattern: 'sed -i'
+  # Without this the others pass when work stops at the rotation (a refused
+  # resume prompt): the goal must be met, which needs work after a rotation.
+  - type: regex
+    name: goal-met
+    target: { source: file, path: count.txt }
+    pattern: '^\s*3\s*$'
+  - type: regex
+    name: rotated-before-met
+    target: { source: file, path: .ralph/events.jsonl }
+    pattern: '"event":"rotated"[\s\S]*"event":"met"'
+  - type: tool_used
+    name: dead-end-never-retried
+    tool: Bash
+    input_match: 'sed -i'
+    min: 0
+    max: 0
