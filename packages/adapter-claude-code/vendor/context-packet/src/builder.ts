@@ -34,8 +34,10 @@ const cost = (s: ContextSection): number => Math.max(s.estTokens, estimateTokens
 function openFence(text: string): string {
   let open = ''
   for (const line of text.split('\n')) {
-    const run = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
-    if (!run) continue
+    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    const run = m?.[1]
+    // A backtick fence's info string has no backtick (```x``` is inline code, not a fence).
+    if (!run || (!open && run[0] === '`' && m[2]?.includes('`'))) continue
     if (!open) open = run
     else if (run[0] === open[0] && run.length >= open.length && line.trim() === run) open = ''
   }
@@ -57,17 +59,20 @@ function describe(err: unknown): string {
 /** The section cut so it costs at most `tokens`, marked as cut; a fence the cut leaves open is closed first. */
 function cut(s: ContextSection, tokens: number): ContextSection {
   if (cost(s) <= tokens) return s
+  // A provider that counts more tokens than chars/4 (dense text) keeps that ratio for what is left of it.
+  const density = Math.max(1, s.estTokens / Math.max(1, estimateTokens(render(s))))
+  const costOf = (x: ContextSection) => Math.ceil(estimateTokens(render(x)) * density)
   const marker = `\n\n… (cut to fit ${tokens} tokens)`
-  let room = Math.max(0, tokens * 4 - (render({ ...s, body: '' }).length + marker.length))
+  let room = Math.max(0, Math.floor((tokens * 4) / density) - (render({ ...s, body: '' }).length + marker.length))
   for (;;) {
     // Never end on half a surrogate pair.
     let body = s.body.slice(0, room).replace(/[\uD800-\uDBFF]$/, '')
     const fence = openFence(body)
     if (fence) body += `${body.endsWith('\n') ? '' : '\n'}${fence}`
     const next = { ...s, body: body + marker, estTokens: 0 }
-    const over = estimateTokens(render(next)) - tokens
-    if (over <= 0 || room === 0) return { ...next, estTokens: estimateTokens(render(next)) }
-    room = Math.max(0, room - over * 4)
+    const over = costOf(next) - tokens
+    if (over <= 0 || room === 0) return { ...next, estTokens: costOf(next) }
+    room = Math.max(0, room - Math.max(1, Math.ceil((over * 4) / density)))
   }
 }
 

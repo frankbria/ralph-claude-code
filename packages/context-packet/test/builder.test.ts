@@ -150,3 +150,17 @@ test('a provider that throws something with no string form is still just skipped
   assert.deepEqual(packet.skipped, [{ providerId: 'odd', reason: 'failed: (an error with no description)' }])
   assert.deepEqual(packet.sections.map(s => s.providerId), ['b'])
 })
+
+test("a cut keeps the provider's own count: dense text it counts higher is cut to its cap by that count", async () => {
+  const dense = provider('dense', 1, 'x', { maxTokens: 50, collect: async () => ({ providerId: 'dense', title: 'D', body: '字'.repeat(100), estTokens: 100 }) })
+  const packet = await buildPacket(io, [dense], ctx())
+  const s = packet.sections[0]
+  assert.ok(s && s.estTokens <= 50, String(s?.estTokens))
+  assert.ok((s?.body.match(/字/g) ?? []).length < 50, s?.body)
+})
+
+test('a line like ```x``` is inline code, not a fence: a cut after it adds no fence', async () => {
+  const body = '```example```\n' + 'line of text\n'.repeat(300)
+  const packet = await buildPacket(io, [provider('a', 1, body, { maxTokens: 60 })], ctx())
+  assert.doesNotMatch(packet.sections[0]?.body ?? '', /\n```\n\n…/)
+})
