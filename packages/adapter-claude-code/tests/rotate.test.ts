@@ -327,3 +327,15 @@ test('a docs file over 1 MiB is left out of the packet unread', { options: { doc
 
   expect(compactions[0]?.messages[0]?.text ?? '').toContain('### huge.md\n\n(left out: it is over 1 MiB)')
 })
+
+test('a docs file that exists but cannot be resolved is left out unread, never read unchecked', { options: { docs: 'loop.md' } }, async ($, on) => {
+  world(on, { 'loop.md': 'UNRESOLVABLE secret' }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  expect(packet).toContain('### loop.md\n\n(left out: it could not be checked)')
+  expect(packet).not.toContain('secret')
+})

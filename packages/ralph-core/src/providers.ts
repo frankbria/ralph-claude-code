@@ -3,7 +3,7 @@
 // (the latest .ralph/handoff.md), git-state (branch, changed files, staged
 // diff stat, recent commits; read-only git only) and docs (files the user
 // lists, e.g. the PRD or a former fix_plan.md).
-import type { ContextProvider, ContextSection } from '../../context-packet/src/index.ts'
+import type { ContextProvider, ContextSection, IO } from '../../context-packet/src/index.ts'
 import { estimateTokens } from '../../context-packet/src/index.ts'
 import { HANDOFF_FILE } from './handoff.ts'
 import { display } from './status.ts'
@@ -95,7 +95,7 @@ export function gitStateProvider(run: GitRun): ContextProvider {
         `Branch: \`${display(branch).replace(/`/g, "'")}\``,
         part('Changed files (`git status --short`)', status === undefined ? undefined : changed.join('\n')),
         part('Staged (`git diff --cached --stat`)', staged),
-        part('Recent commits', head === undefined ? (log ?? '') : log), // no HEAD yet: no commits, not a failure
+        part('Recent commits', head === undefined && branchLine.startsWith('## No commits yet') ? (log ?? '') : log), // an unborn branch: none, not a failure
       ].join('\n\n')
       return section('git-state', 'Repository', body, head)
     },
@@ -121,6 +121,9 @@ const insideProject = (path: string): boolean => !/^(\/|\\|[A-Za-z]:)/.test(path
  */
 export type DocCheck = (path: string) => Promise<string | undefined>
 
+/** The Docs section's cap. */
+const DOCS_MAX_TOKENS = 8_000
+
 /** The longest run of backticks in `text` (a loop: a spread of every run can pass the engine's argument limit). */
 function longestBacktickRun(text: string): number {
   let longest = 0
@@ -137,27 +140,41 @@ export function docsProvider(paths: readonly string[], check?: DocCheck): Contex
   return {
     id: 'docs',
     priority: 30,
-    maxTokens: 8_000,
+    maxTokens: DOCS_MAX_TOKENS,
     isAvailable: async () => paths.length > 0,
     collect: async io => {
-      const parts = await Promise.all(
-        paths.map(async path => {
-          const head = `### ${display(path)}`
-          if (!insideProject(path)) return `${head}\n\n(left out: not a path inside the project)`
-          const refused = async () => (check ? await check(path).catch(() => 'it could not be checked') : undefined)
-          const before = await refused()
-          if (before) return `${head}\n\n(left out: ${before})`
-          const file = await io.read(path).catch(() => null)
-          if (!file) return `${head}\n\n(missing)`
-          const after = await refused()
-          if (after) return `${head}\n\n(left out: ${after})`
-          const fence = '`'.repeat(Math.max(3, longestBacktickRun(file.text) + 1))
-          return `${head}\n\n${fence}\n${file.text.trimEnd()}\n${fence}`
-        }),
-      )
+      // One at a time, each path once, and none read once the section is full: the cap is 8K tokens, so at most
+      // about that much (plus one file) is ever held, however many paths are listed.
+      const room = DOCS_MAX_TOKENS * 4
+      let used = 0
+      const parts: string[] = []
+      for (const path of [...new Set(paths)]) {
+        const head = `### ${display(path)}`
+        if (used >= room) {
+          parts.push(`${head}\n\n(left out: the Docs section is full)`)
+          continue
+        }
+        const part = await docPart(io, path, head, check)
+        used += part.length
+        parts.push(part)
+      }
       return section('docs', 'Docs', parts.join('\n\n'))
     },
   }
+}
+
+/** One docs file as its part of the section, or why it is left out. */
+async function docPart(io: IO, path: string, head: string, check: DocCheck | undefined): Promise<string> {
+  if (!insideProject(path)) return `${head}\n\n(left out: not a path inside the project)`
+  const refused = async () => (check ? await check(path).catch(() => 'it could not be checked') : undefined)
+  const before = await refused()
+  if (before) return `${head}\n\n(left out: ${before})`
+  const file = await io.read(path).catch(() => null)
+  if (!file) return `${head}\n\n(missing)`
+  const after = await refused()
+  if (after) return `${head}\n\n(left out: ${after})`
+  const fence = '`'.repeat(Math.max(3, longestBacktickRun(file.text) + 1))
+  return `${head}\n\n${fence}\n${file.text.trimEnd()}\n${fence}`
 }
 
 /** The packet's whole budget: well under any window a rotation is due in. */

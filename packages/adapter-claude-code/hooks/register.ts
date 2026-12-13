@@ -351,11 +351,12 @@ async function packetFor($: EngineInterface, key: string, goal: GoalRecord, hand
 const MAX_DOC_BYTES = 1024 * 1024
 
 // Why a docs file is left out: it lands outside the project folder once symlinks are resolved (a repository can plant
-// links), or it is over MAX_DOC_BYTES; undefined when it may be read (or is missing: the read says so).
+// links), it is over MAX_DOC_BYTES, or it can't be resolved; undefined when it may be read (or is missing).
 function docsGuard($: EngineInterface): DocCheck {
   return async path => {
     const file = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
-    if (!file) return undefined
+    // Missing: the read says so. There but not resolvable: refused, never read unchecked.
+    if (!file) return (await $.fs.exists(path).catch(() => true)) ? 'it could not be checked' : undefined
     const top = (await $.fs.stat('.', { resolve: true })).realPath?.replace(/\/+$/, '')
     if (top === undefined || file.realPath === undefined || !file.realPath.startsWith(`${top}/`)) return 'it leads outside the project'
     return file.size > MAX_DOC_BYTES ? 'it is over 1 MiB' : undefined

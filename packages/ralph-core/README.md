@@ -142,8 +142,11 @@ Private, not published.
   an absolute path or one with `..`; `check` (a `DocCheck`, the host's: the
   adapter resolves links and sizes through `$.fs.stat`) gives a reason to
   leave a file out, `(left out: it leads outside the project)` or `(left out:
-  it is over 1 MiB)`, asked before the read, so a refused file is never read,
-  and again after, so a link swapped during the read is caught). `parseDocsList` reads the setting
+  it is over 1 MiB)` or `(left out: it could not be checked)`, asked before
+  the read, so a refused file is never read, and again after, so a link
+  swapped during the read is caught; files are read one at a time, each path
+  once, and none once the section's 8K tokens are used: `(left out: the Docs
+  section is full)`). `parseDocsList` reads the setting
   (comma or newline separated; a path containing a comma can't be listed).
 - **Packet** (`collectPacket(io, key, providers, ctx)`): `buildPacket` from
   context-packet, with each `failed: …` provider appended to the event log as

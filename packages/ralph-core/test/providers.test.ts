@@ -191,3 +191,19 @@ test('docs: a refused file is never read; one refused after the read (a link swa
   assert.deepEqual(reads, ['swapped.md'])
   assert.equal(s?.body, '### big.md\n\n(left out: it is over 1 MiB)\n\n### swapped.md\n\n(left out: it leads outside the project)')
 })
+
+test('git-state: a failing HEAD and log on a branch that has commits read unavailable, not none', async () => {
+  const { run } = fakeGit({ 'rev-parse --is-inside-work-tree': { stdout: 'true\n' }, 'status --porcelain=v1 --branch': { stdout: '## main\n' }, 'diff --cached': { stdout: '' } })
+  const s = await gitStateProvider(run).collect(memoryIO().io, ctx)
+  assert.match(s?.body ?? '', /Recent commits: unavailable$/)
+})
+
+test('docs: each path is read once, one at a time, and none once the section is full', async () => {
+  const big = 'y'.repeat(20_000)
+  const { io } = memoryIO({ 'a.md': big, 'b.md': big, 'c.md': big, 'd.md': big })
+  const reads: string[] = []
+  const counting = { ...io, read: async (path: string) => (reads.push(path), io.read(path)) }
+  const s = await docsProvider([...Array(1000).fill('a.md'), 'b.md', 'c.md', 'd.md']).collect(counting, ctx)
+  assert.deepEqual(reads, ['a.md', 'b.md'])
+  assert.match(s?.body ?? '', /### c\.md\n\n\(left out: the Docs section is full\)\n\n### d\.md\n\n\(left out: the Docs section is full\)$/)
+})

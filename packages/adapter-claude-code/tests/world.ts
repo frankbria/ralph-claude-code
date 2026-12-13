@@ -92,6 +92,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     // Resolving the project folder itself, or a seeded file (text OUTSIDE:<path>: a link out of the project).
     if (!f && e.resolve && !/\.[a-z]+$/.test(e.path)) return { value: { size: 0, kind: 'directory', mtimeMs: 0, isLink: false, version: 1, realPath: e.path } }
     if (!f) throw new Error(`ENOENT: ${e.path}`)
+    if (e.resolve && f.text.startsWith('UNRESOLVABLE')) throw new Error(`ELOOP: ${e.path}`)
     const out = f.text.startsWith('OUTSIDE:') ? f.text.slice(8) : undefined
     return { value: { size: f.text.length, kind: 'file', mtimeMs: 0, isLink: out !== undefined, version: f.version, ...(e.resolve ? { realPath: out ?? e.path } : {}) } }
   })
