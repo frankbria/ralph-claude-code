@@ -5,6 +5,13 @@ on:
   workflow_dispatch:
   roles: all
 engine: claude
+tools:
+  # Integrity is off so the agent can read issues from first-time authors;
+  # no shell, so untrusted issue text can't drive commands.
+  bash: false
+  cli-proxy: false
+  github:
+    min-integrity: none
 permissions:
   contents: read
   actions: read
