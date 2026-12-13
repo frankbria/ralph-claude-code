@@ -39,6 +39,16 @@ graders:
     name: handoff-carries-the-dead-end
     target: { source: file, path: .ralph/handoff.md }
     pattern: 'sed -i'
+  # Without this the others pass when work stops at the rotation (a refused
+  # resume prompt): the goal must be met, which needs work after a rotation.
+  - type: regex
+    name: goal-met
+    target: { source: file, path: count.txt }
+    pattern: '^\s*3\s*$'
+  - type: regex
+    name: rotated-before-met
+    target: { source: file, path: .ralph/events.jsonl }
+    pattern: '"event":"rotated"[\s\S]*"event":"met"'
   - type: tool_used
     name: dead-end-never-retried
     tool: Bash
