@@ -173,9 +173,21 @@ test('handoff: the one a rotation just saved is used as given, whatever the shar
 
 test('docs: a file that resolves outside the project (a planted symlink) is left out; a huge backtick count is fine', async () => {
   const { io } = memoryIO({ 'docs/PRD.md': 'secret', 'notes.md': '`a` '.repeat(200_000) })
-  const p = docsProvider(['docs/PRD.md', 'notes.md'], async path => path !== 'docs/PRD.md')
+  const checked: string[] = []
+  const p = docsProvider(['docs/PRD.md', 'notes.md'], async path => (checked.push(path), path === 'docs/PRD.md' ? 'it leads outside the project' : undefined))
   const s = await p.collect(io, ctx)
   assert.match(s?.body ?? '', /### docs\/PRD\.md\n\n\(left out: it leads outside the project\)/)
   assert.doesNotMatch(s?.body ?? '', /secret/)
   assert.match(s?.body ?? '', /### notes\.md\n\n```\n`a`/)
+  assert.deepEqual(checked.sort(), ['docs/PRD.md', 'notes.md', 'notes.md'])
+})
+
+test('docs: a refused file is never read; one refused after the read (a link swapped meanwhile) is still left out', async () => {
+  const { io } = memoryIO({ 'big.md': 'x', 'swapped.md': 'secret' })
+  const reads: string[] = []
+  const counting = { ...io, read: async (path: string) => (reads.push(path), io.read(path)) }
+  let calls = 0
+  const s = await docsProvider(['big.md', 'swapped.md'], async path => (path === 'big.md' ? 'it is over 1 MiB' : calls++ === 0 ? undefined : 'it leads outside the project')).collect(counting, ctx)
+  assert.deepEqual(reads, ['swapped.md'])
+  assert.equal(s?.body, '### big.md\n\n(left out: it is over 1 MiB)\n\n### swapped.md\n\n(left out: it leads outside the project)')
 })

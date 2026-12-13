@@ -115,8 +115,11 @@ export function parseDocsList(value: unknown): string[] {
 /** A relative path that stays inside the project: no absolute path, no `..`, no control characters. */
 const insideProject = (path: string): boolean => !/^(\/|\\|[A-Za-z]:)/.test(path) && !path.split(/[/\\]/).includes('..') && !/[\u0000-\u001f\u007f]/.test(path)
 
-/** Whether a project path, symlinks resolved, still lands inside the project; the host answers (it can resolve links). */
-export type LeadsInside = (path: string) => Promise<boolean>
+/**
+ * Why a docs file must be left out (it resolves outside the project, it is too big to read), or undefined when it
+ * may be read. The host answers: it can resolve links and stat sizes, which IO can't.
+ */
+export type DocCheck = (path: string) => Promise<string | undefined>
 
 /** The longest run of backticks in `text` (a loop: a spread of every run can pass the engine's argument limit). */
 function longestBacktickRun(text: string): number {
@@ -126,10 +129,11 @@ function longestBacktickRun(text: string): number {
 }
 
 /**
- * The user-listed files (paths relative to the project), each in a fence no line of it can close. With
- * `leadsInside`, a file that resolves outside the project (a symlink the repository planted) is left out.
+ * The user-listed files (paths relative to the project), each in a fence no line of it can close. With `check`,
+ * a file it refuses (a symlink the repository planted, a huge file) is left out: checked before the read, so it is
+ * never read, and again after, so a link swapped during the read is caught too.
  */
-export function docsProvider(paths: readonly string[], leadsInside?: LeadsInside): ContextProvider {
+export function docsProvider(paths: readonly string[], check?: DocCheck): ContextProvider {
   return {
     id: 'docs',
     priority: 30,
@@ -140,9 +144,13 @@ export function docsProvider(paths: readonly string[], leadsInside?: LeadsInside
         paths.map(async path => {
           const head = `### ${display(path)}`
           if (!insideProject(path)) return `${head}\n\n(left out: not a path inside the project)`
+          const refused = async () => (check ? await check(path).catch(() => 'it could not be checked') : undefined)
+          const before = await refused()
+          if (before) return `${head}\n\n(left out: ${before})`
           const file = await io.read(path).catch(() => null)
           if (!file) return `${head}\n\n(missing)`
-          if (leadsInside && !(await leadsInside(path).catch(() => false))) return `${head}\n\n(left out: it leads outside the project)`
+          const after = await refused()
+          if (after) return `${head}\n\n(left out: ${after})`
           const fence = '`'.repeat(Math.max(3, longestBacktickRun(file.text) + 1))
           return `${head}\n\n${fence}\n${file.text.trimEnd()}\n${fence}`
         }),
@@ -156,6 +164,6 @@ export function docsProvider(paths: readonly string[], leadsInside?: LeadsInside
 export const PACKET_BUDGET_TOKENS = 24_000
 
 /** Ralph's built-in providers, as a rotation uses them (`handoff`: the one it just saved). */
-export function builtInProviders(run: GitRun, docs: readonly string[], options: { handoff?: SavedHandoff; leadsInside?: LeadsInside } = {}): ContextProvider[] {
-  return [goalProvider(), handoffProvider(options.handoff), gitStateProvider(run), docsProvider(docs, options.leadsInside)]
+export function builtInProviders(run: GitRun, docs: readonly string[], options: { handoff?: SavedHandoff; checkDoc?: DocCheck } = {}): ContextProvider[] {
+  return [goalProvider(), handoffProvider(options.handoff), gitStateProvider(run), docsProvider(docs, options.checkDoc)]
 }

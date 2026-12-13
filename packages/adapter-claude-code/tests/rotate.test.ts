@@ -317,3 +317,13 @@ test('a docs file that resolves outside the project (a planted symlink) is left 
   expect(packet).toContain('### docs/PRD.md\n\n(left out: it leads outside the project)')
   expect(packet).not.toContain('OUTSIDE:')
 })
+
+test('a docs file over 1 MiB is left out of the packet unread', { options: { docs: 'huge.md' } }, async ($, on) => {
+  world(on, { 'huge.md': 'x'.repeat(1024 * 1024 + 1) }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  expect(compactions[0]?.messages[0]?.text ?? '').toContain('### huge.md\n\n(left out: it is over 1 MiB)')
+})

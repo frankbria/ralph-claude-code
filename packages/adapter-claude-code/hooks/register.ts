@@ -44,6 +44,7 @@ import {
   PACKET_BUDGET_TOKENS,
   parseDocsList,
   type SavedHandoff,
+  type DocCheck,
 } from '../vendor/ralph-core/src/index.ts'
 import type { Packet } from '../vendor/context-packet/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
@@ -342,14 +343,23 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
 // the packet budget; a provider that fails is left out and logged.
 async function packetFor($: EngineInterface, key: string, goal: GoalRecord, handoff?: SavedHandoff): Promise<Packet> {
   const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
-  // A docs path counts only if, symlinks resolved, it lands inside the project folder (a repository can plant links).
-  const leadsInside = async (path: string) => {
-    const [file, root] = await Promise.all([$.fs.stat(path, { resolve: true }), $.fs.stat('.', { resolve: true })])
-    const top = root.realPath?.replace(/\/+$/, '')
-    return top !== undefined && file.realPath !== undefined && file.realPath.startsWith(`${top}/`)
-  }
   const ctx = { goal: { condition: goal.condition, state: goal.state }, sessionId: goal.sessionId, repoRoot: '.', totalBudgetTokens: PACKET_BUDGET_TOKENS }
-  return await collectPacket(engineIO($), key, builtInProviders(run, docs, { handoff, leadsInside }), ctx)
+  return await collectPacket(engineIO($), key, builtInProviders(run, docs, { handoff, checkDoc: docsGuard($) }), ctx)
+}
+
+// The most of one docs file Ralph reads: past it, the file is left out unread (the packet's Docs cap is 8K tokens).
+const MAX_DOC_BYTES = 1024 * 1024
+
+// Why a docs file is left out: it lands outside the project folder once symlinks are resolved (a repository can plant
+// links), or it is over MAX_DOC_BYTES; undefined when it may be read (or is missing: the read says so).
+function docsGuard($: EngineInterface): DocCheck {
+  return async path => {
+    const file = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
+    if (!file) return undefined
+    const top = (await $.fs.stat('.', { resolve: true })).realPath?.replace(/\/+$/, '')
+    if (top === undefined || file.realPath === undefined || !file.realPath.startsWith(`${top}/`)) return 'it leads outside the project'
+    return file.size > MAX_DOC_BYTES ? 'it is over 1 MiB' : undefined
+  }
 }
 
 // The Rotator (ADR 0003, H1): /compact through $.command.run (headless and
