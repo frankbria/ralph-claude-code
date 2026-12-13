@@ -16,7 +16,8 @@
     "test:ts": "node --test 'packages/*/test/*.test.ts'",
     "typecheck": "tsc -p packages/tsconfig.json",
     "vendor": "packages/vendor.sh",
-    "test:plugin": "claude plugin validate packages/adapter-claude-code && claude plugin test packages/adapter-claude-code"
+    "test:plugin": "claude plugin validate packages/adapter-claude-code && claude plugin test packages/adapter-claude-code",
+    "build:packet": "npm run build --prefix packages/context-packet"
   },
   "repository": {
     "type": "git",

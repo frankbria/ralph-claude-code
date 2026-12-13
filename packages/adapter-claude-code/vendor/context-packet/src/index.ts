@@ -1,6 +1,7 @@
-// The context-packet contract (vision §4.4), shared with CodeFRAME.
-// Types only: no runtime code and no host APIs, so any host can import it.
-// Any change here is a `contract-change` (vision §10).
+// The context-packet contract (vision §4.4), shared with CodeFRAME: the
+// types, and the packet builder (./builder.ts). No host APIs, so any host can
+// import it. Any change here or in the builder is a `contract-change`
+// (vision §10).
 
 /** A file's text and the version it stands at. */
 export interface FileVersion {
@@ -67,3 +68,5 @@ export interface ContextProvider {
   isAvailable(io: IO): Promise<boolean>
   collect(io: IO, ctx: PacketContext): Promise<ContextSection | null>
 }
+
+export * from './builder.ts'

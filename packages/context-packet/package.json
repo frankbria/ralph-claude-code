@@ -1,6 +1,30 @@
 {
   "name": "@ralph/context-packet",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "description": "The context-packet contract (v1) shared by Ralph and CodeFRAME: the IO interface, context provider types and the deterministic packet builder",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/frankbria/ralph-claude-code.git",
+    "directory": "packages/context-packet"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
+  "engines": {
+    "node": ">=18"
+  }
 }

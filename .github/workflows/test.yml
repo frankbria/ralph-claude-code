@@ -96,6 +96,11 @@ jobs:
           exit 1
         fi
 
+    - name: context-packet builds and packs (nothing is published)
+      run: |
+        npm run build:packet
+        cd packages/context-packet && npm pack --dry-run
+
     - name: Install Claude Code
       # The version the plugin was verified on (ADR 0003 pins the minimum).
       # Bump by hand after the checklist in packages/adapter-claude-code/README.md

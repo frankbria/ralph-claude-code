@@ -62,3 +62,4 @@ target/
 packages/adapter-claude-code/evals/results/
 # claude plugin eval writes a resumed history_file session back as <session-uuid>.jsonl: raw, private
 packages/adapter-claude-code/evals/**/*-*-*-*-*.jsonl
+packages/context-packet/dist/
