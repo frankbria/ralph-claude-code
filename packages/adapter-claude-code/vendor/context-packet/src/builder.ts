@@ -81,8 +81,10 @@ async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<
   try {
     if (!(await p.isAvailable(io))) return 'unavailable'
     const section = await p.collect(io, ctx)
-    // An estimate that isn't a number (NaN, negative) is ignored: the rendered text is counted instead.
-    return section ? { ...section, providerId: p.id, estTokens: section.estTokens >= 0 ? section.estTokens : 0 } : 'empty'
+    if (!section) return 'empty'
+    // Read field by field (a class's getters survive), as text; an estimate that isn't a number (NaN, negative) is ignored.
+    const { title, body, estTokens, freshness } = section
+    return { providerId: p.id, title: String(title), body: String(body), estTokens: estTokens >= 0 ? estTokens : 0, ...(freshness ? { freshness: String(freshness) } : {}) }
   } catch (err) {
     return `failed: ${describe(err)}`
   }

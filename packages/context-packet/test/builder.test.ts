@@ -176,3 +176,14 @@ test('a fence in CRLF text is still closed by a cut', async () => {
   const packet = await buildPacket(io, [provider('a', 1, body, { maxTokens: 60 })], ctx())
   assert.match(packet.sections[0]?.body ?? '', /\n```\n\n… \(cut to fit 60 tokens\)$/)
 })
+
+test('a section given as a class instance with getters is read field by field', async () => {
+  class Section {
+    providerId = 'c'
+    estTokens = 1
+    get title() { return 'Class' }
+    get body() { return 'from a getter' }
+  }
+  const packet = await buildPacket(io, [provider('c', 1, 'x', { collect: async () => new Section() })], ctx())
+  assert.equal(packet.text, '## Class\n\nfrom a getter')
+})
