@@ -69,4 +69,6 @@ test('evidenceOf: a section over the cap is never cut (a cut can split a command
     assert.equal(ev, pointer)
   }
   assert.ok(MAX_EVIDENCE_CHARS === 4_000)
+  const open = '```sh\n' + 'x'.repeat(MAX_EVIDENCE_CHARS - 7)
+  assert.equal(evidenceOf({ text: `## 3. Evidence to re-surface\n${open}` }), pointer) // its closing fence would pass the cap
 })

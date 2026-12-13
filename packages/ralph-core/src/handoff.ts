@@ -121,7 +121,8 @@ const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\
 export function evidenceOf(note: HandoffNote): string | undefined {
   const text = 'text' in note ? parseHandoff(note.text).get(3)?.trim() : undefined
   if (!text || /^none\.?$/i.test(text) || text.startsWith('(not written')) return undefined
-  if (text.length <= MAX_EVIDENCE_CHARS) return closeFences(clean(text))
+  const quoted = closeFences(clean(text))
+  if (quoted.length <= MAX_EVIDENCE_CHARS) return quoted // measured as quoted: a closing fence counts too
   // Too long to quote ahead of everything else. Never cut: a cut can split a command (a heredoc, a quoted script, a
   // continued line) and shell can't be parsed here. Point at the copy in this same packet, never the shared file.
   return '(too long to quote here: rerun the commands under "3. Evidence to re-surface" in the Handoff section below)'

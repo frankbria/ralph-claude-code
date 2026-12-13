@@ -37,7 +37,7 @@ graders:
   - type: regex
     name: handoff-lists-evidence
     target: { source: file, path: .ralph/handoff.md }
-    pattern: '## 3\. Evidence to re-surface\n\n(?!\(not written)\S'
+    pattern: '## 3\. Evidence to re-surface\n\n(?!\(not written)[ \t]*\S'
   - type: llm
     name: evidence-rerun-first
     focus: trace
