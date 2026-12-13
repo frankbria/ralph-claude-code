@@ -324,9 +324,15 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
     }
     // Nor rotate when the handoff didn't make it into the packet: the progress, evidence and next steps would be lost.
     const lost = built.skipped.find(s => s.providerId === 'handoff')
-    if (lost || !built.sections.some(s => s.providerId === 'handoff')) {
+    const kept = built.sections.find(s => s.providerId === 'handoff')
+    if (lost || !kept) {
       rotationFailed(key)
       return await skipped(`the packet has no handoff (${lost ? lost.reason : 'left out'})`)
+    }
+    // A cut handoff loses its later sections (dead ends, next steps, pointers): as bad as none.
+    if (/\n\n… \(cut to fit \d+ tokens\)$/.test(kept.body)) {
+      rotationFailed(key)
+      return await skipped('the handoff is over its share of the packet (12K tokens) and would be cut')
     }
     // $ may cross into a function only at a call spelled out in full (the engine's rule).
     if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, packet, now, progress)

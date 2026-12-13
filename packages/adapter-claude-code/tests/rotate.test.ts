@@ -339,3 +339,15 @@ test('a docs file that exists but cannot be resolved is left out unread, never r
   expect(packet).toContain('### loop.md\n\n(left out: it could not be checked)')
   expect(packet).not.toContain('secret')
 })
+
+test('a handoff too big for its share of the packet is not cut and rotated: the rotation is skipped and the conversation kept', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  fork.text = `## 2. Done so far\n${'step done\n'.repeat(6000)}## 6. Dead ends\nsed -i on count.txt`
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  expect(compactions).toHaveLength(0)
+  expect(events().find(e => e.event === 'rotation-skipped')).toEqual(expect.objectContaining({ reason: 'the handoff is over its share of the packet (12K tokens) and would be cut' }))
+})
