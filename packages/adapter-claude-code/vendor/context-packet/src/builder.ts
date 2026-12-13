@@ -33,7 +33,7 @@ const cost = (s: ContextSection): number => Math.max(s.estTokens, estimateTokens
 /** The fence still open at the end of `text` (a CommonMark ``` or ~~~ run), or ''. */
 function openFence(text: string): string {
   let open = ''
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     const run = m?.[1]
     // A backtick fence's info string has no backtick (```x``` is inline code, not a fence).
@@ -81,7 +81,8 @@ async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<
   try {
     if (!(await p.isAvailable(io))) return 'unavailable'
     const section = await p.collect(io, ctx)
-    return section ? { ...section, providerId: p.id } : 'empty'
+    // An estimate that isn't a number (NaN, negative) is ignored: the rendered text is counted instead.
+    return section ? { ...section, providerId: p.id, estTokens: section.estTokens >= 0 ? section.estTokens : 0 } : 'empty'
   } catch (err) {
     return `failed: ${describe(err)}`
   }

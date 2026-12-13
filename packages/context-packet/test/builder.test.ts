@@ -164,3 +164,15 @@ test('a line like ```x``` is inline code, not a fence: a cut after it adds no fe
   const packet = await buildPacket(io, [provider('a', 1, body, { maxTokens: 60 })], ctx())
   assert.doesNotMatch(packet.sections[0]?.body ?? '', /\n```\n\n…/)
 })
+
+test("a provider's estTokens that is not a number never hangs the builder: its text is counted instead", async () => {
+  const bad = provider('bad', 1, 'x', { maxTokens: 50, collect: async () => ({ providerId: 'bad', title: 'B', body: 'y'.repeat(4000), estTokens: Number.NaN }) })
+  const packet = await buildPacket(io, [bad], ctx())
+  assert.ok((packet.sections[0]?.estTokens ?? 99) <= 50)
+})
+
+test('a fence in CRLF text is still closed by a cut', async () => {
+  const body = 'intro\r\n```sh\r\n' + 'echo hi\r\n'.repeat(500)
+  const packet = await buildPacket(io, [provider('a', 1, body, { maxTokens: 60 })], ctx())
+  assert.match(packet.sections[0]?.body ?? '', /\n```\n\n… \(cut to fit 60 tokens\)$/)
+})
