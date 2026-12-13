@@ -58,13 +58,15 @@ export const GIT_READ_ONLY: readonly string[] = ['rev-parse', 'status', 'diff', 
 
 /** Repository state from read-only git: branch, changed files, staged diff stat, recent commits, as of HEAD. */
 export function gitStateProvider(run: GitRun): ContextProvider {
-  // The repository's own fsmonitor hook off; no external diff or textconv; no working-tree diff (no clean filter of Ralph's).
+  // No optional locks (never contend with the user's git); the repository's own fsmonitor hook off; no external diff,
+  // textconv or signature check; no working-tree diff (no clean filter of Ralph's).
   const git = async (...args: string[]) => {
     if (!GIT_READ_ONLY.includes(args[0] as string)) throw new Error(`git ${args[0]} is not read-only`)
-    const r = await run(['git', '-c', 'core.fsmonitor=false', ...args])
+    const r = await run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args])
     return r.exitCode === 0 ? r.stdout.trimEnd() : undefined
   }
-  const part = (title: string, out: string | undefined) => (out ? `${title}:\n\n${block(out)}` : `${title}: none`)
+  // A failed command says so: "none" would tell the model the tree is clean.
+  const part = (title: string, out: string | undefined) => (out ? `${title}:\n\n${block(out)}` : `${title}: ${out === undefined ? 'unavailable' : 'none'}`)
   return {
     id: 'git-state',
     priority: 20,
@@ -75,7 +77,7 @@ export function gitStateProvider(run: GitRun): ContextProvider {
         git('rev-parse', '--short', 'HEAD'),
         git('status', '--porcelain=v1', '--branch'),
         git('diff', '--cached', '--stat', '--no-ext-diff', '--no-textconv'),
-        git('log', '--oneline', '--no-decorate', '-n', '10'),
+        git('log', '--oneline', '--no-decorate', '--no-show-signature', '-n', '10'),
       ])
       const [branchLine = '', ...changed] = (status ?? '').split('\n')
       const branch = branchLine.startsWith('## ') ? branchLine.slice(3) : 'unknown'
@@ -83,7 +85,7 @@ export function gitStateProvider(run: GitRun): ContextProvider {
         `Branch: \`${display(branch).replace(/`/g, "'")}\``,
         part('Changed files (`git status --short`)', changed.join('\n')),
         part('Staged (`git diff --cached --stat`)', staged),
-        part('Recent commits', log),
+        part('Recent commits', head === undefined ? (log ?? '') : log), // no HEAD yet: no commits, not a failure
       ].join('\n\n')
       return section('git-state', 'Repository', body, head)
     },

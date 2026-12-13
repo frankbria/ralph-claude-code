@@ -27,11 +27,13 @@ test('handoff: the latest .ralph/handoff.md without its marker line, fresh as of
 })
 
 /** A fake git: answers by subcommand, records every argv. */
+const GIT_PREFIX = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false']
+
 function fakeGit(answers: Record<string, { exitCode?: number; stdout: string }>) {
   const ran: string[][] = []
   const run: GitRun = async argv => {
     ran.push(argv)
-    const sub = argv.slice(3).join(' ')
+    const sub = argv.slice(GIT_PREFIX.length).join(' ')
     const hit = Object.entries(answers).find(([k]) => sub.startsWith(k))
     return { exitCode: hit?.[1].exitCode ?? (hit ? 0 : 1), stdout: hit?.[1].stdout ?? '', stderr: '' }
   }
@@ -76,15 +78,15 @@ test('git-state: branch, changed files, staged diff stat and recent commits, fre
   )
 })
 
-test('git-state runs only read-only git commands, with the repository fsmonitor hook off', async () => {
+test('git-state runs only read-only git commands, taking no optional locks, with the repository fsmonitor hook off', async () => {
   const { run, ran } = fakeGit(REPO)
   const p = gitStateProvider(run)
   await p.isAvailable(memoryIO().io)
   await p.collect(memoryIO().io, ctx)
   assert.ok(ran.length >= 5)
   for (const argv of ran) {
-    assert.deepEqual(argv.slice(0, 3), ['git', '-c', 'core.fsmonitor=false'])
-    assert.ok(GIT_READ_ONLY.includes(argv[3] as string), argv.join(' '))
+    assert.deepEqual(argv.slice(0, GIT_PREFIX.length), GIT_PREFIX)
+    assert.ok(GIT_READ_ONLY.includes(argv[GIT_PREFIX.length] as string), argv.join(' '))
     assert.ok(!argv.some(a => /^--(output|exec|ext-diff)/.test(a)), argv.join(' '))
   }
   assert.deepEqual([...GIT_READ_ONLY].sort(), ['diff', 'log', 'rev-parse', 'status'])
@@ -92,10 +94,16 @@ test('git-state runs only read-only git commands, with the repository fsmonitor 
 
 test('git-state: unavailable outside a repository; an empty repository and a clean tree say so', async () => {
   assert.equal(await gitStateProvider(fakeGit({}).run).isAvailable(memoryIO().io), false)
-  const { run } = fakeGit({ 'rev-parse --is-inside-work-tree': { stdout: 'true\n' }, 'status --porcelain=v1 --branch': { stdout: '## No commits yet on main\n' } })
+  const { run } = fakeGit({ 'rev-parse --is-inside-work-tree': { stdout: 'true\n' }, 'status --porcelain=v1 --branch': { stdout: '## No commits yet on main\n' }, 'diff --cached': { stdout: '' } })
   const s = await gitStateProvider(run).collect(memoryIO().io, ctx)
   assert.equal(s?.freshness, undefined)
   assert.equal(s?.body, 'Branch: `No commits yet on main`\n\nChanged files (`git status --short`): none\n\nStaged (`git diff --cached --stat`): none\n\nRecent commits: none')
+})
+
+test('git-state: a git command that fails says unavailable, not none', async () => {
+  const { run } = fakeGit({ 'rev-parse --is-inside-work-tree': { stdout: 'true\n' }, 'rev-parse --short HEAD': { stdout: 'c0ffee\n' }, 'status --porcelain=v1 --branch': { stdout: '## main\n' } })
+  const s = await gitStateProvider(run).collect(memoryIO().io, ctx)
+  assert.equal(s?.body, 'Branch: `main`\n\nChanged files (`git status --short`): none\n\nStaged (`git diff --cached --stat`): unavailable\n\nRecent commits: unavailable')
 })
 
 test('docs: the user-listed files, each fenced; a missing one or one outside the project says so', async () => {

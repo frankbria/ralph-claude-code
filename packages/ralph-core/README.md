@@ -131,13 +131,15 @@ Private, not published.
   line, freshness `handoff n`; unavailable without one), `gitStateProvider(run)`
   (20, 2K: branch, `git status` changed files, `git diff --cached --stat`, the
   last 10 commits, freshness the short HEAD; only `GIT_READ_ONLY` subcommands
-  — `rev-parse`, `status`, `diff`, `log` — with `-c core.fsmonitor=false`,
-  `--no-ext-diff --no-textconv`, no working-tree diff; unavailable outside a
-  work tree; `run` is the host's process runner), `docsProvider(paths)` (30,
+  — `rev-parse`, `status`, `diff`, `log` — with `--no-optional-locks
+  -c core.fsmonitor=false`, `--no-ext-diff --no-textconv`,
+  `--no-show-signature`, no working-tree diff; a failed command reads
+  `unavailable`, never `none`; unavailable outside a work tree; `run` is the host's process runner), `docsProvider(paths)` (30,
   8K: each listed file under `### <path>` in a fence longer than any backtick
   run in it; `(missing)`, or `(left out: not a path inside the project)` for
-  an absolute path or one with `..`). `parseDocsList` reads the setting
-  (comma or newline separated).
+  an absolute path or one with `..`; a symlink is followed, so list only
+  files you mean the model to read). `parseDocsList` reads the setting
+  (comma or newline separated; a path containing a comma can't be listed).
 - **Packet** (`collectPacket(io, key, providers, ctx)`): `buildPacket` from
   context-packet, with each `failed: …` provider appended to the event log as
   `provider-failed` (`provider`, `reason`; a lost line never stops the packet).
