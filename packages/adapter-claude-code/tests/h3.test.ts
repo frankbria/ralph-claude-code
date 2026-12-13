@@ -41,7 +41,7 @@ test('rotateBy clear: the handoff is written, the session cleared, the goal re-a
   expect(start?.additionalContext).toHaveLength(1)
   const packet = start?.additionalContext?.[0] ?? ''
   expect(packet).toMatch(/^Ralph rotated this session's context \(rotation 1\) by clearing it/)
-  expect(packet).toContain('First, rerun the commands under "3. Evidence to re-surface"')
+  expect(packet).toContain('First, rerun these commands from "3. Evidence to re-surface"')
   expect(packet).toContain('## 6. Dead ends\n\n- mocking the clock')
   expect(events().map(e => e.event)).toEqual(['captured', 'handoff', 'carried', 'rotated', 'rearmed'])
   expect(events().find(e => e.event === 'rotated')).toEqual(expect.objectContaining({ key: 'claude-code:s1~1', via: 'clear', rotation: 1 }))

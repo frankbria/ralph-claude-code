@@ -113,6 +113,17 @@ export function parseHandoff(text: string, notFences: ReadonlySet<number> = new 
 /** Model text made safe to keep: control characters but tab and newline as `?`. */
 const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '?')
 
+/**
+ * Section 3, *Evidence to re-surface*, of the fork's reply, as the packet's
+ * preamble quotes it (#421): cleaned, a fence it leaves open closed;
+ * undefined when the fork failed, left it out or wrote "none".
+ */
+export function evidenceOf(note: HandoffNote): string | undefined {
+  const text = 'text' in note ? parseHandoff(note.text).get(3) : undefined
+  if (!text || /^none\.?$/i.test(text.trim())) return undefined
+  return closeFences(clean(text))
+}
+
 /** The handoff note for `goal`: all seven sections, then the repository state. */
 export function renderHandoff(goal: GoalRecord, key: string, at: string, git: GitStatus, note: HandoffNote): string {
   const sections = 'text' in note ? parseHandoff(note.text) : new Map<number, string>()

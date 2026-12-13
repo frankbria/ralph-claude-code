@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { goalFor, MIN_CLAUDE_CODE, onGoalCommand, readEvents, recordRotation, rotationPacket, versionAtLeast } from '../src/index.ts'
+import { evidenceOf, goalFor, MIN_CLAUDE_CODE, onGoalCommand, readEvents, recordRotation, rotationPacket, versionAtLeast } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const S1 = 'claude-code:s1'
@@ -42,4 +42,21 @@ test('an H3 packet says the session was cleared and the goal re-armed, and carri
   assert.match(packet, /First, rerun the commands under "3\. Evidence to re-surface"/)
   assert.ok(packet.endsWith('\n# Ralph handoff'))
   assert.doesNotMatch(rotationPacket('h', 1), /last check/)
+})
+
+// #421: the preamble names the evidence commands themselves, not only their section.
+test('the preamble quotes the evidence to re-surface from the handoff, before anything else to do', () => {
+  const packet = rotationPacket('## Goal\n...', 1, { evidence: '- `npm test -- test/auth`\n- `cat count.txt`' })
+  const lines = packet.split('\n')
+  assert.match(lines[2] ?? '', /^First, rerun these commands from "3\. Evidence to re-surface" and show their output/)
+  assert.ok(packet.indexOf('- `npm test -- test/auth`\n- `cat count.txt`') < packet.indexOf('Then continue from "4. In flight"'))
+  assert.ok(packet.indexOf('Then continue from') < packet.indexOf('## Goal'))
+})
+
+test('evidenceOf: section 3 of the fork reply, cleaned and with a fence left open closed; none when absent or "none"', () => {
+  assert.equal(evidenceOf({ text: '## 3. Evidence to re-surface\n`npm test`\u0007\n## 4. In flight\ny' }), '`npm test`?')
+  assert.equal(evidenceOf({ text: '## 3. Evidence to re-surface\n```sh\nnpm test\n' }), '```sh\nnpm test\n```')
+  assert.equal(evidenceOf({ text: '## 3. Evidence to re-surface\nNone.\n## 4. In flight\ny' }), undefined)
+  assert.equal(evidenceOf({ text: '## 2. Done so far\nx' }), undefined)
+  assert.equal(evidenceOf({ error: 'no fork' }), undefined)
 })
