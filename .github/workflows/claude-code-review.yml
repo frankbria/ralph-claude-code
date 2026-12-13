@@ -20,14 +20,15 @@ concurrency:
 
 jobs:
   claude-review:
-    # Only review PRs from known/trusted authors. author_association is maintained
-    # automatically by GitHub: anyone who has had a PR merged becomes CONTRIBUTOR,
-    # so the trust list grows on its own with no manual upkeep. First-time/unknown
-    # authors are skipped (safe default) until their first PR lands. This gate is
-    # what makes the per-author `allowed_non_write_users` below safe — only authors
-    # who pass this association check ever reach the action.
+    # Only review PRs from the owner, members and collaborators. CONTRIBUTOR is left
+    # out on purpose: GitHub gives it to anyone with one merged PR, and this job checks
+    # out PR-head code under pull_request_target with secrets in reach, which GitHub
+    # now blocks on public repos unless an Actions policy allows it. Outside
+    # contributors' PRs still get the Codex review. This gate is what makes the
+    # per-author `allowed_non_write_users` below safe — only authors who pass this
+    # association check ever reach the action.
     if: |
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.pull_request.author_association)
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,7 +58,8 @@ jobs:
           # Especially important under pull_request_target with PR-head code (#282)
           persist-credentials: false
           # checkout v7 refuses fork-PR heads under pull_request_target without this.
-          # Safe here: the job-level author_association gate, no persisted credentials,
+          # Safe here: the job-level author_association gate (owner, members and
+          # collaborators only), no persisted credentials,
           # and a review that reads the code but never executes it.
           allow-unsafe-pr-checkout: true
 
@@ -76,9 +78,9 @@ jobs:
           # external fork contributors (they only have read). Rather than a blanket '*'
           # bypass, allow exactly one user: the author of THIS PR. Because the job-level
           # `if:` above has already confirmed that author is a trusted association
-          # (CONTRIBUTOR and up), this permits only an already-vetted individual per run —
+          # (COLLABORATOR and up), this permits only an already-vetted individual per run —
           # never a wildcard. Combined with minimal permissions + read-only allowed-tools,
-          # this lets Claude review fork PRs from known contributors without opening the
+          # this lets Claude review fork PRs from collaborators without opening the
           # door to arbitrary actors. See docs/security.md in the action repo.
           allowed_non_write_users: ${{ github.event.pull_request.user.login }}
           prompt: |
