@@ -39,7 +39,14 @@ import {
   parseHandoff,
   saveHandoff,
   type HandoffNote,
+  builtInProviders,
+  collectPacket,
+  PACKET_BUDGET_TOKENS,
+  parseDocsList,
+  type SavedHandoff,
+  type DocCheck,
 } from '../vendor/ralph-core/src/index.ts'
+import type { Packet } from '../vendor/context-packet/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
 
 const AGENT = 'claude-code'
@@ -82,6 +89,8 @@ const warnedMax = new Set<string>()
 
 // The rotation settings from userConfig, read at each load (a change in /config reloads the module).
 let rotation: ReturnType<typeof rotationConfig> = rotationConfig({})
+// The files userConfig `docs` lists for a rotated session (#420).
+let docs: string[] = []
 
 // Re-arms the native goal in the new session. Run from a timer: $.command.run
 // is refused or blocks inside some hooks (ADR 0003, H3 step 4).
@@ -304,15 +313,30 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
     const note = await handoffNote($, goal.condition)
     const handoff = renderHandoff(goal, key, io.now(), git, note)
     const n = await saveHandoff(io, handoff)
+    // Built from the handoff just written, never a re-read: another session may have replaced the shared file.
+    const built = await packetFor($, key, goal, { text: handoff, n })
+    const packet = built.text
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
     // A packet of placeholders would replace the conversation with nothing: keep it, as after a failed compaction.
     if ('error' in note) {
       rotationFailed(key)
       return await skipped(`the handoff writer failed: ${note.error}`)
     }
+    // Nor rotate when the handoff didn't make it into the packet: the progress, evidence and next steps would be lost.
+    const lost = built.skipped.find(s => s.providerId === 'handoff')
+    const kept = built.sections.find(s => s.providerId === 'handoff')
+    if (lost || !kept) {
+      rotationFailed(key)
+      return await skipped(`the packet has no handoff (${lost ? lost.reason : 'left out'})`)
+    }
+    // A cut handoff loses its later sections (dead ends, next steps, pointers): as bad as none.
+    if (/\n\n… \(cut to fit \d+ tokens\)$/.test(kept.body)) {
+      rotationFailed(key)
+      return await skipped('the handoff is over its share of the packet (12K tokens) and would be cut')
+    }
     // $ may cross into a function only at a call spelled out in full (the engine's rule).
-    if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, handoff, now, progress)
-    return await rotate($, key, goal, handoff, now, progress)
+    if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, packet, now, progress)
+    return await rotate($, key, goal, packet, now, progress)
   } catch (err) {
     rotationFailed(key)
     await appendEvent(io, { event: 'failed', key, during: 'monitor', reason: String(err) }).catch(() => undefined)
@@ -320,13 +344,38 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
   }
 }
 
+// What the rotated session starts from (vision §4.4): the built-in providers
+// (goal, the handoff just saved, read-only git state, the user's docs) within
+// the packet budget; a provider that fails is left out and logged.
+async function packetFor($: EngineInterface, key: string, goal: GoalRecord, handoff?: SavedHandoff): Promise<Packet> {
+  const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
+  const ctx = { goal: { condition: goal.condition, state: goal.state }, sessionId: goal.sessionId, repoRoot: '.', totalBudgetTokens: PACKET_BUDGET_TOKENS }
+  return await collectPacket(engineIO($), key, builtInProviders(run, docs, { handoff, checkDoc: docsGuard($) }), ctx)
+}
+
+// The most of one docs file Ralph reads: past it, the file is left out unread (the packet's Docs cap is 8K tokens).
+const MAX_DOC_BYTES = 1024 * 1024
+
+// Why a docs file is left out: it lands outside the project folder once symlinks are resolved (a repository can plant
+// links), it is over MAX_DOC_BYTES, or it can't be resolved; undefined when it may be read (or is missing).
+function docsGuard($: EngineInterface): DocCheck {
+  return async path => {
+    const file = await $.fs.stat(path, { resolve: true }).catch(() => undefined)
+    // Missing: the read says so. There but not resolvable: refused, never read unchecked.
+    if (!file) return (await $.fs.exists(path).catch(() => true)) ? 'it could not be checked' : undefined
+    const top = (await $.fs.stat('.', { resolve: true })).realPath?.replace(/\/+$/, '')
+    if (top === undefined || file.realPath === undefined || !file.realPath.startsWith(`${top}/`)) return 'it leads outside the project'
+    return file.size > MAX_DOC_BYTES ? 'it is over 1 MiB' : undefined
+  }
+}
+
 // The Rotator (ADR 0003, H1): /compact through $.command.run (headless and
 // interactive alike), awaited here at turn.complete, the tested call site (M0
 // U7); our session.compact hook answers it with the packet. The handoff is on
 // disk before the compaction starts.
-async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
+async function rotate($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
   const io = engineIO($)
-  packet = rotationPacket(handoff, goal.rotations + 1)
+  packet = rotationPacket(sections, goal.rotations + 1)
   try {
     await $.command.run({ command: 'compact' })
     // Still set: no compaction reached our hook (skipped, or another plugin answered it).
@@ -355,9 +404,9 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
 // person types (#450: Ralph's own clear leaves no window for a /goal clear or
 // a pause to land in). The re-armed /goal starts the next turn itself, so a
 // verdict Ralph ended the turn on goes into the packet, not a resume prompt.
-async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
+async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, sections: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
   const io = engineIO($)
-  const own: NonNullable<typeof clearing> = { key, packet: rotationPacket(handoff, goal.rotations + 1, { via: 'clear', verdict: resumeWith }) }
+  const own: NonNullable<typeof clearing> = { key, packet: rotationPacket(sections, goal.rotations + 1, { via: 'clear', verdict: resumeWith }) }
   clearing = own
   try {
     await $.command.run({ command: 'clear' })
@@ -423,6 +472,7 @@ async function ralphCommand($: EngineInterface, sub: string): Promise<string> {
 export const register: Register = (on, options) => {
   // An invalid value turns rotation off (the goal is still kept) and says why, rather than failing the load.
   rotation = rotationConfig(options)
+  docs = parseDocsList(options.docs)
   failedRotation.clear()
   turnsSince.clear()
   unwritten.clear()

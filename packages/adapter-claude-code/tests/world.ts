@@ -11,7 +11,7 @@ export const registered: string[] = []
 /** Slash commands that reached the engine beneath the plugin (`name args`). */
 export const ran: string[] = []
 /** Switches a test flips: `refuse` names a command the engine then refuses. */
-export const engine: { refuse?: string; readOnly?: boolean; readOnlyPath?: string } = {}
+export const engine: { refuse?: string; readOnly?: boolean; readOnlyPath?: string; /** What a read of .ralph/handoff.md answers instead (another session's write). */ handoffSeenAs?: string } = {}
 /** The status line the plugin pinned last (undefined: none). */
 export const statusLines: (string | undefined)[] = []
 /** Context use as `$.session.usage()` answers it; a test moves it. */
@@ -42,7 +42,8 @@ export const version = { version: '2.1.333 (Claude Code)', base: '2.1.333' as st
 export const fork: { text: string; reason?: string; prompts: string[] } = { text: '', prompts: [] }
 
 // The engine hands fs hooks absolute paths; tests name files from the repo root.
-const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : path)
+const rel = (path: string): string =>
+  path.includes('/.ralph/') ? path.slice(path.lastIndexOf('/.ralph/') + 1) : ([...files.keys()].find(key => !key.startsWith('/') && path.endsWith(`/${key}`)) ?? path)
 
 // The test's engine, so /compact can raise session.compact through the plugin as Claude Code does.
 let engineOf: Engine | undefined
@@ -73,6 +74,7 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   hashCwds.length = 0
   engine.readOnly = undefined
   engine.readOnlyPath = undefined
+  engine.handoffSeenAs = undefined
   for (const [path, text] of Object.entries(seed)) files.set(path, { text, version: nextVersion++ })
   mock.store(on)
   on('fs.exists', (_, e) => ({ value: files.has(rel(e.path)) }))
@@ -87,10 +89,15 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
       return { value: { size, kind: 'file', mtimeMs: 0, isLink: false, version: 1 } }
     }
     const f = files.get(rel(e.path))
+    // Resolving the project folder itself, or a seeded file (text OUTSIDE:<path>: a link out of the project).
+    if (!f && e.resolve && !/\.[a-z]+$/.test(e.path)) return { value: { size: 0, kind: 'directory', mtimeMs: 0, isLink: false, version: 1, realPath: e.path } }
     if (!f) throw new Error(`ENOENT: ${e.path}`)
-    return { value: { size: f.text.length, kind: 'file', mtimeMs: 0, isLink: false, version: f.version } }
+    if (e.resolve && f.text.startsWith('UNRESOLVABLE')) throw new Error(`ELOOP: ${e.path}`)
+    const out = f.text.startsWith('OUTSIDE:') ? f.text.slice(8) : undefined
+    return { value: { size: f.text.length, kind: 'file', mtimeMs: 0, isLink: out !== undefined, version: f.version, ...(e.resolve ? { realPath: out ?? e.path } : {}) } }
   })
   on('fs.read', (_, e) => {
+    if (engine.handoffSeenAs !== undefined && rel(e.path) === '.ralph/handoff.md') return { value: engine.handoffSeenAs }
     const f = files.get(rel(e.path))
     if (!f) throw new Error(`ENOENT: ${e.path}`)
     // Ranged reads as $.fs does them (the test texts are ASCII, so chars = bytes).
@@ -166,6 +173,10 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
     }
     const stdout = e.argv.includes('--show-toplevel')
       ? '/r\n'
+      : e.argv.includes('--is-inside-work-tree')
+        ? 'true\n'
+      : e.argv.includes('log')
+        ? `${repo.head} the last commit\n`
       : e.argv.includes('rev-parse')
         ? `${repo.head}\n`
       : e.argv.includes('diff')

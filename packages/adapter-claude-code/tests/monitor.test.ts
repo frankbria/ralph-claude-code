@@ -36,6 +36,12 @@ test('at a clean boundary over the threshold the handoff is written and records 
     'git --no-optional-locks -c core.fsmonitor=false rev-parse --verify --quiet HEAD',
     'git --no-optional-locks -c core.fsmonitor=false diff --cached --raw -z --no-ext-diff --no-textconv -- :/ :(top,exclude,glob)**/.ralph/**',
     'git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 -z --untracked-files=all -- :/ :(top,exclude,glob)**/.ralph/**',
+    // Then the git-state provider's, for the packet (#420): read-only.
+    'git --no-optional-locks -c core.fsmonitor=false rev-parse --is-inside-work-tree',
+    'git --no-optional-locks -c core.fsmonitor=false rev-parse --short HEAD',
+    'git --no-optional-locks -c core.fsmonitor=false status --porcelain=v1 --branch',
+    'git --no-optional-locks -c core.fsmonitor=false diff --cached --stat --no-ext-diff --no-textconv',
+    'git --no-optional-locks -c core.fsmonitor=false log --oneline --no-decorate --no-show-signature -n 10',
   ])
   expect(handoff()).toContain(`## 1. Goal\n\n    ${C}`)
   expect(handoff()).toContain('## Repository state\n\n`git status --porcelain=v1 --branch`:\n\n    ## main...origin/main [ahead 1]\n     M src/auth.ts\n    ?? notes.md\n')

@@ -48,6 +48,12 @@
         "clear"
       ],
       "default": "compact"
+    },
+    "docs": {
+      "type": "string",
+      "title": "Docs for a rotated session",
+      "description": "Files a rotated session starts from besides the handoff, e.g. docs/PRD.md, fix_plan.md: paths inside the project, comma or newline separated. Empty (the default): none.",
+      "default": ""
     }
   }
 }

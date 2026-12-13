@@ -274,3 +274,80 @@ test('a handoff reply whose sections are all empty does not rotate', async ($, o
 
   expect(compactions).toHaveLength(0)
 })
+
+// #420: the packet is built from the built-in providers.
+test('the packet carries the goal, the handoff, the repository state and the docs the user listed', { options: { docs: 'docs/PRD.md, missing.md' } }, async ($, on) => {
+  world(on, { 'docs/PRD.md': '# PRD\nship the auth fix' }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  const order = ['## Goal', '## Handoff', '## Repository', '## Docs'].map(h => packet.indexOf(`\n${h}\n`))
+  expect(order.every(i => i > 0)).toBe(true)
+  expect([...order].sort((a, b) => a - b)).toEqual(order)
+  expect(packet).toContain(`The /goal (active), verbatim:\n\n    ${C}`)
+  expect(packet).toContain('Recent commits:\n\n    c0ffee the last commit')
+  expect(packet).toContain('### docs/PRD.md\n\n```\n# PRD\nship the auth fix\n```')
+  expect(packet).toContain('### missing.md\n\n(missing)')
+})
+
+test("the packet carries this rotation's own handoff, even when another session's write is what the shared file shows now", async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  engine.handoffSeenAs = '<!-- ralph-handoff 99 -->\nANOTHER SESSION'
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  expect(packet).not.toContain('ANOTHER SESSION')
+  expect(packet).toContain('_As of handoff 1._')
+})
+
+test('a docs file that resolves outside the project (a planted symlink) is left out of the packet', { options: { docs: 'docs/PRD.md' } }, async ($, on) => {
+  world(on, { 'docs/PRD.md': 'OUTSIDE:/home/someone/.ssh/id_rsa' }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  expect(packet).toContain('### docs/PRD.md\n\n(left out: it leads outside the project)')
+  expect(packet).not.toContain('OUTSIDE:')
+})
+
+test('a docs file over 1 MiB is left out of the packet unread', { options: { docs: 'huge.md' } }, async ($, on) => {
+  world(on, { 'huge.md': 'x'.repeat(1024 * 1024 + 1) }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  expect(compactions[0]?.messages[0]?.text ?? '').toContain('### huge.md\n\n(left out: it is over 1 MiB)')
+})
+
+test('a docs file that exists but cannot be resolved is left out unread, never read unchecked', { options: { docs: 'loop.md' } }, async ($, on) => {
+  world(on, { 'loop.md': 'UNRESOLVABLE secret' }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  expect(packet).toContain('### loop.md\n\n(left out: it could not be checked)')
+  expect(packet).not.toContain('secret')
+})
+
+test('a handoff too big for its share of the packet is not cut and rotated: the rotation is skipped and the conversation kept', async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  fork.text = `## 2. Done so far\n${'step done\n'.repeat(6000)}## 6. Dead ends\nsed -i on count.txt`
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  expect(compactions).toHaveLength(0)
+  expect(events().find(e => e.event === 'rotation-skipped')).toEqual(expect.objectContaining({ reason: 'the handoff is over its share of the packet (12K tokens) and would be cut' }))
+})

@@ -124,6 +124,30 @@ Private, not published.
   `key`. `goal.json` is the record and the log its trail: they can't change
   in one step, so a failed append after a recorded change throws "the goal
   was recorded, but its … event was not logged".
+- **Built-in providers** (vision §4.4, #420; `builtInProviders(run, docs)`
+  in this order, within `PACKET_BUDGET_TOKENS` = 24K): `goalProvider()`
+  (priority 0, cap 1K: the condition verbatim as an indented block, with its
+  state), `handoffProvider(saved?)` (10, 12K: the handoff a rotation just
+  saved, `{text, n}`, never re-read since another session may have replaced
+  the shared file; else `.ralph/handoff.md` without its marker line;
+  freshness `handoff n`; unavailable without one), `gitStateProvider(run)`
+  (20, 2K: branch, `git status` changed files, `git diff --cached --stat`, the
+  last 10 commits, freshness the short HEAD; only `GIT_READ_ONLY` subcommands
+  — `rev-parse`, `status`, `diff`, `log` — with `--no-optional-locks
+  -c core.fsmonitor=false`, `--no-ext-diff --no-textconv`,
+  `--no-show-signature`, no working-tree diff; a failed command reads
+  `unavailable`, never `none`; unavailable outside a work tree; `run` is the host's process runner), `docsProvider(paths, check?)` (30,
+  8K: each listed file under `### <path>` in a fence longer than any backtick
+  run in it; `(missing)`, or `(left out: not a path inside the project)` for
+  an absolute path or one with `..`; `check` (a `DocCheck`, the host's: the
+  adapter resolves links and sizes through `$.fs.stat`) gives a reason to
+  leave a file out, `(left out: it leads outside the project)` or `(left out:
+  it is over 1 MiB)` or `(left out: it could not be checked)`, asked before
+  the read, so a refused file is never read, and again after, so a link
+  swapped during the read is caught; files are read one at a time, each path
+  once, and none once the section's 8K tokens are used: `(left out: the Docs
+  section is full)`). `parseDocsList` reads the setting
+  (comma or newline separated; a path containing a comma can't be listed).
 - **Packet** (`collectPacket(io, key, providers, ctx)`): `buildPacket` from
   context-packet, with each `failed: …` provider appended to the event log as
   `provider-failed` (`provider`, `reason`; a lost line never stops the packet).
@@ -136,7 +160,7 @@ Private, not published.
   `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`, `DEFAULT_ROTATION`,
   `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`, `boundarySkip`, `HANDOFF_FILE`, `HANDOFF_DIR`, `HANDOFF_ARCHIVE_MAX`,
-  `HANDOFF_SECTIONS`, `handoffPrompt`, `parseHandoff`, `renderHandoff`, `gitStatusSection`, `saveHandoff`, `collectPacket`.
+  `HANDOFF_SECTIONS`, `handoffPrompt`, `parseHandoff`, `renderHandoff`, `gitStatusSection`, `saveHandoff`, `collectPacket`, `goalProvider`, `handoffProvider`, `gitStateProvider`, `GIT_READ_ONLY`, `docsProvider`, `parseDocsList`, `builtInProviders`, `PACKET_BUDGET_TOKENS`.
 
 ## Tests
 

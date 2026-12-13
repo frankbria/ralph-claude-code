@@ -18,23 +18,24 @@ export function versionAtLeast(base: string | undefined, min: string): boolean {
 }
 
 /**
- * What the rotated context starts from: the handoff, led by what to do first.
+ * What the rotated context starts from: the packet's sections (the handoff
+ * among them, vision §4.4), led by what to do first.
  * The goal's evaluator judges only the transcript, so the evidence of
  * progress must be shown again (vision §3). `via: 'clear'` (H3): the session
  * was cleared and the goal re-armed, so its last check's `verdict` comes too.
  */
-export function rotationPacket(handoff: string, rotation: number, options: { via?: 'compact' | 'clear'; verdict?: string } = {}): string {
+export function rotationPacket(sections: string, rotation: number, options: { via?: 'compact' | 'clear'; verdict?: string } = {}): string {
   const lead =
     options.via === 'clear'
-      ? `Ralph rotated this session's context (rotation ${rotation}) by clearing it to keep it small: the handoff note below stands for the conversation so far, and Ralph re-armed the /goal with the same condition. Keep working toward it.`
-      : `Ralph rotated this session's context (rotation ${rotation}) to keep it small: the conversation so far was replaced by the handoff note below. The /goal is still active; keep working toward it.`
+      ? `Ralph rotated this session's context (rotation ${rotation}) by clearing it to keep it small: the handoff note and context below stand for the conversation so far, and Ralph re-armed the /goal with the same condition. Keep working toward it.`
+      : `Ralph rotated this session's context (rotation ${rotation}) to keep it small: the conversation so far was replaced by the handoff note and context below. The /goal is still active; keep working toward it.`
   return [
     lead,
     ...(options.verdict ? ['', `The goal's last check said: ${options.verdict}`] : []),
     '',
     'First, rerun the commands under "3. Evidence to re-surface" and show their output, so the goal\'s evaluator sees the current progress. Then continue from "4. In flight" and "5. Next steps". Do not retry anything under "6. Dead ends".',
     '',
-    handoff,
+    sections,
   ].join('\n')
 }
 
