@@ -32,14 +32,19 @@ note on CodeFRAME compatibility.
   never changes the result):
   1. collect: a provider whose `isAvailable` is false is skipped
      (`unavailable`), one that answers `null` too (`empty`), one that throws
-     or rejects is skipped with `failed: <error>`, never fatal;
+     or rejects is skipped with `failed: <error>`, never fatal (even a thrown
+     value with no string form);
   2. sort by `priority` (lower first), ties by `id`;
-  3. cut each section to its provider's `maxTokens`;
+  3. cut each section to its provider's `maxTokens` (one that still costs
+     more, such as a title longer than the cap, is left out as `over-cap`; a
+     cap or budget that isn't a number allows nothing);
   4. fill `ctx.totalBudgetTokens` in that order: a section that doesn't fit
      is cut to what is left (marked `… (cut to fit N tokens)`; a code fence
      the cut leaves open is closed before the marker), or left out as
      `over-budget` when fewer than `MIN_SECTION_TOKENS` (32) remain or even
-     the cut one costs more than is left: the packet never passes the budget;
+     the cut one costs more than is left. The blank line joining a section
+     to the one before counts as a token, so `estimateTokens(text)` never
+     passes the budget;
   5. render each as `## <title>`, the body, and `_As of <freshness>._`,
      separated by a blank line.
 

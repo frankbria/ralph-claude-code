@@ -4,7 +4,7 @@
 // No host APIs: everything outside goes through the injected IO.
 import type { ContextProvider, ContextSection, IO, PacketContext } from './index.ts'
 
-/** A provider left out of the packet, and why: `unavailable`, `empty`, `over-budget`, or `failed: <error>`. */
+/** A provider left out of the packet, and why: `unavailable`, `empty`, `over-cap` (can't be cut to its own `maxTokens`), `over-budget`, or `failed: <error>`. */
 export interface SkippedProvider {
   providerId: string
   reason: string
@@ -42,6 +42,18 @@ function openFence(text: string): string {
   return open
 }
 
+/** A cap or budget as a whole number of tokens; one that isn't a number (NaN, negative) allows nothing. */
+const tokensOf = (n: number): number => (n >= 0 ? Math.floor(n) : 0)
+
+/** A thrown value as text; one with no string form (String() throws) still gets a reason. */
+function describe(err: unknown): string {
+  try {
+    return String(err)
+  } catch {
+    return '(an error with no description)'
+  }
+}
+
 /** The section cut so it costs at most `tokens`, marked as cut; a fence the cut leaves open is closed first. */
 function cut(s: ContextSection, tokens: number): ContextSection {
   if (cost(s) <= tokens) return s
@@ -66,7 +78,7 @@ async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<
     const section = await p.collect(io, ctx)
     return section ? { ...section, providerId: p.id } : 'empty'
   } catch (err) {
-    return `failed: ${String(err)}`
+    return `failed: ${describe(err)}`
   }
 }
 
@@ -76,16 +88,20 @@ export async function buildPacket(io: IO, providers: readonly ContextProvider[],
   const collected = await Promise.all(ordered.map(p => collect(io, p, ctx)))
   const sections: ContextSection[] = []
   const skipped: SkippedProvider[] = []
-  let left = ctx.totalBudgetTokens
+  let left = tokensOf(ctx.totalBudgetTokens)
   ordered.forEach((p, i) => {
     const got = collected[i] as ContextSection | string
     if (typeof got === 'string') return void skipped.push({ providerId: p.id, reason: got })
-    const capped = cut(got, p.maxTokens)
-    const fitted = cost(capped) <= left ? capped : left >= MIN_SECTION_TOKENS ? cut(capped, left) : undefined
-    // A cut can still cost more than is left (a long title): leave it out, never go past the budget.
-    if (!fitted || cost(fitted) > left) return void skipped.push({ providerId: p.id, reason: 'over-budget' })
+    const cap = tokensOf(p.maxTokens)
+    const capped = cut(got, cap)
+    // A cut can still cost more than asked (a long title): such a section is left out, never let past a limit.
+    if (cost(capped) > cap) return void skipped.push({ providerId: p.id, reason: 'over-cap' })
+    // The blank line joining it to the one before costs a token (2 chars), so the packet text stays in budget.
+    const room = left - (sections.length > 0 ? 1 : 0)
+    const fitted = cost(capped) <= room ? capped : room >= MIN_SECTION_TOKENS ? cut(capped, room) : undefined
+    if (!fitted || cost(fitted) > room) return void skipped.push({ providerId: p.id, reason: 'over-budget' })
     sections.push({ ...fitted, estTokens: cost(fitted) })
-    left -= cost(fitted)
+    left = room - cost(fitted)
   })
   return { text: sections.map(render).join('\n\n'), sections, skipped }
 }

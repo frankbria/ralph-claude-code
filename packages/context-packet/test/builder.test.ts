@@ -119,3 +119,34 @@ test("each section's estTokens is what the budget counted: its rendered text", a
   const packet = await buildPacket(io, [provider('a', 1, 'abcd')], ctx())
   assert.equal(packet.sections[0]?.estTokens, estimateTokens('## A\n\nabcd'))
 })
+
+test('a cap or budget that is not a number never hangs the builder: nothing fits it', async () => {
+  const packet = await buildPacket(io, [provider('a', 1, 'x'.repeat(4000), { maxTokens: Number.NaN })], ctx())
+  assert.deepEqual(packet.skipped, [{ providerId: 'a', reason: 'over-cap' }])
+  const none = await buildPacket(io, [provider('b', 1, 'x'.repeat(4000))], ctx(Number.NaN))
+  assert.deepEqual(none.skipped, [{ providerId: 'b', reason: 'over-budget' }])
+})
+
+test("a section that can't be cut down to its provider's cap (a long title) is left out as over-cap", async () => {
+  const long = provider('long', 1, 'x', { maxTokens: 10, collect: async () => ({ providerId: 'long', title: 'T'.repeat(100), body: 'body', estTokens: 1 }) })
+  const packet = await buildPacket(io, [long, provider('b', 2, 'ok')], ctx())
+  assert.deepEqual(packet.skipped, [{ providerId: 'long', reason: 'over-cap' }])
+  assert.deepEqual(packet.sections.map(s => s.providerId), ['b'])
+})
+
+test('the blank lines between sections count toward the budget: the packet text never passes it', async () => {
+  const tiny = (id: string) => provider(id, 1, 'xx', { collect: async () => ({ providerId: id, title: id, body: 'xx', estTokens: 0 }) })
+  const packet = await buildPacket(io, [tiny('A'), tiny('B')], ctx(4))
+  assert.ok(estimateTokens(packet.text) <= 4, packet.text)
+  for (const budget of [40, 41, 42, 43, 60, 77]) {
+    const many = await buildPacket(io, ['a', 'b', 'c', 'd'].map((id, i) => provider(id, i, `${id} `.repeat(40))), ctx(budget))
+    assert.ok(estimateTokens(many.text) <= budget, `${budget}: ${estimateTokens(many.text)}`)
+  }
+})
+
+test('a provider that throws something with no string form is still just skipped', async () => {
+  const odd = provider('odd', 1, 'x', { collect: async () => Promise.reject(Object.create(null)) })
+  const packet = await buildPacket(io, [odd, provider('b', 2, 'ok')], ctx())
+  assert.deepEqual(packet.skipped, [{ providerId: 'odd', reason: 'failed: (an error with no description)' }])
+  assert.deepEqual(packet.sections.map(s => s.providerId), ['b'])
+})
