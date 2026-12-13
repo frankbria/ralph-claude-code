@@ -292,3 +292,28 @@ test('the packet carries the goal, the handoff, the repository state and the doc
   expect(packet).toContain('### docs/PRD.md\n\n```\n# PRD\nship the auth fix\n```')
   expect(packet).toContain('### missing.md\n\n(missing)')
 })
+
+test("the packet carries this rotation's own handoff, even when another session's write is what the shared file shows now", async ($, on) => {
+  world(on, {}, $)
+  await $.command.run(slash('goal', C))
+  engine.handoffSeenAs = '<!-- ralph-handoff 99 -->\nANOTHER SESSION'
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  expect(packet).not.toContain('ANOTHER SESSION')
+  expect(packet).toContain('_As of handoff 1._')
+})
+
+test('a docs file that resolves outside the project (a planted symlink) is left out of the packet', { options: { docs: 'docs/PRD.md' } }, async ($, on) => {
+  world(on, { 'docs/PRD.md': 'OUTSIDE:/home/someone/.ssh/id_rsa' }, $)
+  await $.command.run(slash('goal', C))
+  context.tokens = 650_000
+
+  await $.turn.complete(turnEnd)
+
+  const packet = compactions[0]?.messages[0]?.text ?? ''
+  expect(packet).toContain('### docs/PRD.md\n\n(left out: it leads outside the project)')
+  expect(packet).not.toContain('OUTSIDE:')
+})

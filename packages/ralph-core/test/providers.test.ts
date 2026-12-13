@@ -157,3 +157,25 @@ test('the four together build one packet, goal first', async () => {
   const packet = await buildPacket(io, [docsProvider(['PRD.md']), gitStateProvider(fakeGit(REPO).run), handoffProvider(), goalProvider()], ctx)
   assert.deepEqual(packet.sections.map(s => s.providerId), ['goal', 'handoff', 'git-state', 'docs'])
 })
+
+test('git-state: a failed git status says the changed files are unavailable, not none', async () => {
+  const { run } = fakeGit({ 'rev-parse --is-inside-work-tree': { stdout: 'true\n' }, 'rev-parse --short HEAD': { stdout: 'c0ffee\n' }, 'diff --cached': { stdout: '' }, log: { stdout: 'c0ffee one\n' } })
+  const s = await gitStateProvider(run).collect(memoryIO().io, ctx)
+  assert.match(s?.body ?? '', /Changed files \(`git status --short`\): unavailable/)
+})
+
+test('handoff: the one a rotation just saved is used as given, whatever the shared file holds now', async () => {
+  const { io } = memoryIO({ '.ralph/handoff.md': '<!-- ralph-handoff 8 -->\nanother session' })
+  const s = await handoffProvider({ text: 'mine\n', n: 7 }).collect(io, ctx)
+  assert.equal(s?.body, 'mine')
+  assert.equal(s?.freshness, 'handoff 7')
+})
+
+test('docs: a file that resolves outside the project (a planted symlink) is left out; a huge backtick count is fine', async () => {
+  const { io } = memoryIO({ 'docs/PRD.md': 'secret', 'notes.md': '`a` '.repeat(200_000) })
+  const p = docsProvider(['docs/PRD.md', 'notes.md'], async path => path !== 'docs/PRD.md')
+  const s = await p.collect(io, ctx)
+  assert.match(s?.body ?? '', /### docs\/PRD\.md\n\n\(left out: it leads outside the project\)/)
+  assert.doesNotMatch(s?.body ?? '', /secret/)
+  assert.match(s?.body ?? '', /### notes\.md\n\n```\n`a`/)
+})

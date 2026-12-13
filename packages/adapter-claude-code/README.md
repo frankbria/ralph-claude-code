@@ -33,7 +33,7 @@ Rotation thresholds are the plugin's `userConfig` (`/config`, or
 | `rotateAtTokens` | `0` (off) | Rotate once context reaches this many tokens: a whole number, or 0 for off. |
 | `minTurnsBetweenRotations` | `3` | Model responses (each `classic.Stop`, also inside a `/goal` run) since Ralph's last rotation in this session before the next: a whole number, 0 for none. The first rotation in a session (or after a reload), or of a new goal, never waits; `/goal` with the same condition again changes nothing. |
 | `maxRotations` | `20` | Most rotations for one goal: a whole number, 0 for no limit. Past it the goal runs on, Ralph says so once (toast), and Claude Code compacts on its own. |
-| `docs` | empty | Files a rotated session starts from besides the handoff (e.g. `docs/PRD.md, fix_plan.md`): paths inside the project, comma or newline separated. They go into the packet's *Docs* section (#420). |
+| `docs` | empty | Files a rotated session starts from besides the handoff (e.g. `docs/PRD.md, fix_plan.md`): paths inside the project, comma or newline separated. They go into the packet's *Docs* section (#420). A file whose real location (symlinks resolved) is outside the project folder is left out. A path containing a comma can't be listed. |
 | `rotateBy` | `compact` | How a rotation is made ([ADR 0003](../../docs/adr/0003-rotation-strategy.md)). `compact` (H1): compaction with the packet; the session and its native `/goal` stay. `clear` (H3, opt-in): see **Rotating by /clear** below. |
 
 **Rotating by /clear** (`rotateBy: clear`, #450), for a build where

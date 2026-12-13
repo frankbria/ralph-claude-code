@@ -43,7 +43,9 @@ import {
   collectPacket,
   PACKET_BUDGET_TOKENS,
   parseDocsList,
+  type SavedHandoff,
 } from '../vendor/ralph-core/src/index.ts'
+import type { Packet } from '../vendor/context-packet/src/index.ts'
 import { engineIO, readNativeGoal } from './io.ts'
 
 const AGENT = 'claude-code'
@@ -310,12 +312,20 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
     const note = await handoffNote($, goal.condition)
     const handoff = renderHandoff(goal, key, io.now(), git, note)
     const n = await saveHandoff(io, handoff)
-    const packet = await packetFor($, key, goal)
+    // Built from the handoff just written, never a re-read: another session may have replaced the shared file.
+    const built = await packetFor($, key, goal, { text: handoff, n })
+    const packet = built.text
     await appendEvent(io, { event: 'handoff', key, n, tokens: now?.tokens, ...('error' in note ? { writer: note.error } : {}) })
     // A packet of placeholders would replace the conversation with nothing: keep it, as after a failed compaction.
     if ('error' in note) {
       rotationFailed(key)
       return await skipped(`the handoff writer failed: ${note.error}`)
+    }
+    // Nor rotate when the handoff didn't make it into the packet: the progress, evidence and next steps would be lost.
+    const lost = built.skipped.find(s => s.providerId === 'handoff')
+    if (lost || !built.sections.some(s => s.providerId === 'handoff')) {
+      rotationFailed(key)
+      return await skipped(`the packet has no handoff (${lost ? lost.reason : 'left out'})`)
     }
     // $ may cross into a function only at a call spelled out in full (the engine's rule).
     if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, packet, now, progress)
@@ -330,10 +340,16 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
 // What the rotated session starts from (vision §4.4): the built-in providers
 // (goal, the handoff just saved, read-only git state, the user's docs) within
 // the packet budget; a provider that fails is left out and logged.
-async function packetFor($: EngineInterface, key: string, goal: GoalRecord): Promise<string> {
+async function packetFor($: EngineInterface, key: string, goal: GoalRecord, handoff?: SavedHandoff): Promise<Packet> {
   const run = (argv: string[]) => $.process.run(argv, { timeoutMs: 10_000 })
+  // A docs path counts only if, symlinks resolved, it lands inside the project folder (a repository can plant links).
+  const leadsInside = async (path: string) => {
+    const [file, root] = await Promise.all([$.fs.stat(path, { resolve: true }), $.fs.stat('.', { resolve: true })])
+    const top = root.realPath?.replace(/\/+$/, '')
+    return top !== undefined && file.realPath !== undefined && file.realPath.startsWith(`${top}/`)
+  }
   const ctx = { goal: { condition: goal.condition, state: goal.state }, sessionId: goal.sessionId, repoRoot: '.', totalBudgetTokens: PACKET_BUDGET_TOKENS }
-  return (await collectPacket(engineIO($), key, builtInProviders(run, docs), ctx)).text
+  return await collectPacket(engineIO($), key, builtInProviders(run, docs, { handoff, leadsInside }), ctx)
 }
 
 // The Rotator (ADR 0003, H1): /compact through $.command.run (headless and

@@ -34,14 +34,24 @@ export function goalProvider(): ContextProvider {
   }
 }
 
-/** The latest handoff note (vision §4.3), without its `<!-- ralph-handoff n -->` marker line. */
-export function handoffProvider(): ContextProvider {
+/** A handoff a rotation just saved: its text (no marker line) and number. */
+export interface SavedHandoff {
+  text: string
+  n: number
+}
+
+/**
+ * The handoff note (vision §4.3): `saved`, the one this rotation just wrote, when given (never re-read: another
+ * session's rotation may have replaced the shared file since); else the latest on disk, without its marker line.
+ */
+export function handoffProvider(saved?: SavedHandoff): ContextProvider {
   return {
     id: 'handoff',
     priority: 10,
     maxTokens: 12_000,
-    isAvailable: async io => (await io.read(HANDOFF_FILE)) !== null,
+    isAvailable: async io => saved !== undefined || (await io.read(HANDOFF_FILE)) !== null,
     collect: async io => {
+      if (saved) return section('handoff', 'Handoff', saved.text.trimEnd(), `handoff ${saved.n}`)
       const file = await io.read(HANDOFF_FILE)
       if (!file) return null
       const n = /^<!-- ralph-handoff (\d+) -->\n/.exec(file.text)
@@ -83,7 +93,7 @@ export function gitStateProvider(run: GitRun): ContextProvider {
       const branch = branchLine.startsWith('## ') ? branchLine.slice(3) : 'unknown'
       const body = [
         `Branch: \`${display(branch).replace(/`/g, "'")}\``,
-        part('Changed files (`git status --short`)', changed.join('\n')),
+        part('Changed files (`git status --short`)', status === undefined ? undefined : changed.join('\n')),
         part('Staged (`git diff --cached --stat`)', staged),
         part('Recent commits', head === undefined ? (log ?? '') : log), // no HEAD yet: no commits, not a failure
       ].join('\n\n')
@@ -105,8 +115,21 @@ export function parseDocsList(value: unknown): string[] {
 /** A relative path that stays inside the project: no absolute path, no `..`, no control characters. */
 const insideProject = (path: string): boolean => !/^(\/|\\|[A-Za-z]:)/.test(path) && !path.split(/[/\\]/).includes('..') && !/[\u0000-\u001f\u007f]/.test(path)
 
-/** The user-listed files (paths relative to the project), each in a fence no line of it can close. */
-export function docsProvider(paths: readonly string[]): ContextProvider {
+/** Whether a project path, symlinks resolved, still lands inside the project; the host answers (it can resolve links). */
+export type LeadsInside = (path: string) => Promise<boolean>
+
+/** The longest run of backticks in `text` (a loop: a spread of every run can pass the engine's argument limit). */
+function longestBacktickRun(text: string): number {
+  let longest = 0
+  for (const run of text.matchAll(/`+/g)) longest = Math.max(longest, run[0].length)
+  return longest
+}
+
+/**
+ * The user-listed files (paths relative to the project), each in a fence no line of it can close. With
+ * `leadsInside`, a file that resolves outside the project (a symlink the repository planted) is left out.
+ */
+export function docsProvider(paths: readonly string[], leadsInside?: LeadsInside): ContextProvider {
   return {
     id: 'docs',
     priority: 30,
@@ -119,8 +142,8 @@ export function docsProvider(paths: readonly string[]): ContextProvider {
           if (!insideProject(path)) return `${head}\n\n(left out: not a path inside the project)`
           const file = await io.read(path).catch(() => null)
           if (!file) return `${head}\n\n(missing)`
-          const longest = Math.max(0, ...(file.text.match(/`+/g) ?? []).map(run => run.length))
-          const fence = '`'.repeat(Math.max(3, longest + 1))
+          if (leadsInside && !(await leadsInside(path).catch(() => false))) return `${head}\n\n(left out: it leads outside the project)`
+          const fence = '`'.repeat(Math.max(3, longestBacktickRun(file.text) + 1))
           return `${head}\n\n${fence}\n${file.text.trimEnd()}\n${fence}`
         }),
       )
@@ -132,7 +155,7 @@ export function docsProvider(paths: readonly string[]): ContextProvider {
 /** The packet's whole budget: well under any window a rotation is due in. */
 export const PACKET_BUDGET_TOKENS = 24_000
 
-/** Ralph's built-in providers, as a rotation uses them. */
-export function builtInProviders(run: GitRun, docs: readonly string[]): ContextProvider[] {
-  return [goalProvider(), handoffProvider(), gitStateProvider(run), docsProvider(docs)]
+/** Ralph's built-in providers, as a rotation uses them (`handoff`: the one it just saved). */
+export function builtInProviders(run: GitRun, docs: readonly string[], options: { handoff?: SavedHandoff; leadsInside?: LeadsInside } = {}): ContextProvider[] {
+  return [goalProvider(), handoffProvider(options.handoff), gitStateProvider(run), docsProvider(docs, options.leadsInside)]
 }
