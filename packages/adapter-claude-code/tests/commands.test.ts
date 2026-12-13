@@ -66,3 +66,13 @@ test('/ralph packet reads the handoff once: its section and its evidence come fr
   expect(text).toContain('(as of handoff 4)')
   expect(text).toContain('- `cat count.txt`')
 })
+
+test('/ralph packet with a handoff written before numbering shows no handoff number', async ($, on) => {
+  world(on, { '.ralph/handoff.md': '# Ralph handoff\n\nold note\n' }, $)
+  await $.command.run(slash('goal', C))
+
+  const text = (await $.command.run(ralph('packet'))).text ?? ''
+
+  expect(text).toContain('old note')
+  expect(text).not.toContain('handoff 0')
+})

@@ -37,7 +37,8 @@ export function goalProvider(): ContextProvider {
 /** A handoff a rotation just saved: its text (no marker line) and number. */
 export interface SavedHandoff {
   text: string
-  n: number
+  /** Its number; absent for a handoff written before numbering (no freshness then, as when read from disk). */
+  n?: number
 }
 
 /**
@@ -51,7 +52,7 @@ export function handoffProvider(saved?: SavedHandoff): ContextProvider {
     maxTokens: 12_000,
     isAvailable: async io => saved !== undefined || (await io.read(HANDOFF_FILE)) !== null,
     collect: async io => {
-      if (saved) return section('handoff', 'Handoff', saved.text.trimEnd(), `handoff ${saved.n}`)
+      if (saved) return section('handoff', 'Handoff', saved.text.trimEnd(), saved.n === undefined ? undefined : `handoff ${saved.n}`)
       const file = await io.read(HANDOFF_FILE)
       if (!file) return null
       const n = /^<!-- ralph-handoff (\d+) -->\n/.exec(file.text)

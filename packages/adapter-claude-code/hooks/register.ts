@@ -389,7 +389,7 @@ async function packetCommand($: EngineInterface, key: string): Promise<string> {
   // can't make them disagree.
   const file = await io.read(HANDOFF_FILE).catch(() => null)
   const marker = file ? /^<!-- ralph-handoff (\d+) -->\n/.exec(file.text) : null
-  const handoff = file ? { text: marker ? file.text.slice(marker[0].length) : file.text, n: marker ? Number(marker[1]) : 0 } : undefined
+  const handoff = file ? (marker ? { text: file.text.slice(marker[0].length), n: Number(marker[1]) } : { text: file.text }) : undefined
   const built = await buildPacket(io, builtInProviders(run, docs, { handoff, checkDoc: docsGuard($) }), packetContext(goal))
   const via = 'config' in rotation && rotation.config.by === 'clear' ? 'clear' : 'compact'
   const full = rotationPacket(built.text, goal.rotations + 1, { via, evidence: handoff ? evidenceOf({ text: handoff.text }) : undefined })

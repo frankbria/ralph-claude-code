@@ -26,6 +26,12 @@ test('handoff: the latest .ralph/handoff.md without its marker line, fresh as of
   assert.equal(s?.freshness, 'handoff 7')
 })
 
+test('handoff: a saved one without a number (written before numbering) has no freshness, as when read from disk', async () => {
+  const s = await handoffProvider({ text: 'old note' }).collect(memoryIO().io, ctx)
+  assert.equal(s?.body, 'old note')
+  assert.equal(s?.freshness, undefined)
+})
+
 /** A fake git: answers by subcommand, records every argv. */
 const GIT_PREFIX = ['git', '--no-optional-locks', '-c', 'core.fsmonitor=false']
 
@@ -169,6 +175,12 @@ test('handoff: the one a rotation just saved is used as given, whatever the shar
   const s = await handoffProvider({ text: 'mine\n', n: 7 }).collect(io, ctx)
   assert.equal(s?.body, 'mine')
   assert.equal(s?.freshness, 'handoff 7')
+})
+
+test('handoff: a saved one without a number (written before numbering) has no freshness, as when read from disk', async () => {
+  const s = await handoffProvider({ text: 'old note' }).collect(memoryIO().io, ctx)
+  assert.equal(s?.body, 'old note')
+  assert.equal(s?.freshness, undefined)
 })
 
 test('docs: a file that resolves outside the project (a planted symlink) is left out; a huge backtick count is fine', async () => {
