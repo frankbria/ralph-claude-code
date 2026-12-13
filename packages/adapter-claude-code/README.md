@@ -33,6 +33,31 @@ Rotation thresholds are the plugin's `userConfig` (`/config`, or
 | `rotateAtTokens` | `0` (off) | Rotate once context reaches this many tokens: a whole number, or 0 for off. |
 | `minTurnsBetweenRotations` | `3` | Model responses (each `classic.Stop`, also inside a `/goal` run) since Ralph's last rotation in this session before the next: a whole number, 0 for none. The first rotation in a session (or after a reload), or of a new goal, never waits; `/goal` with the same condition again changes nothing. |
 | `maxRotations` | `20` | Most rotations for one goal: a whole number, 0 for no limit. Past it the goal runs on, Ralph says so once (toast), and Claude Code compacts on its own. |
+| `rotateBy` | `compact` | How a rotation is made ([ADR 0003](../../docs/adr/0003-rotation-strategy.md)). `compact` (H1): compaction with the packet; the session and its native `/goal` stay. `clear` (H3, opt-in): see **Rotating by /clear** below. |
+
+**Rotating by /clear** (`rotateBy: clear`, #450), for a build where
+compaction drops the goal or keeps too much: at a `/goal` run's check
+where an H1 rotation would end the turn and compact (never at an ordinary
+turn end: under an active goal that means the native goal stopped on its own,
+and a re-arm would restart it; logged `rotation-skipped`), Ralph writes the
+handoff, then runs `/clear`
+(`$.command.run`, from `turn.complete`). Inside that command the old session
+ends and the new one starts (live on 2.1.337): the goal moves to the new
+session id as after any `/clear`, and the new session's start hands the model
+the packet as context (`classic.SessionStart` `additionalContext`), worded for
+a cleared session and carrying the goal check's last verdict when Ralph ended
+a `/goal` run's turn there. Then, still in the same `turn.complete`, Ralph
+claims the re-arm and runs `/goal <condition>` (no timer, unlike a `/clear`
+you type); the re-armed goal starts the next turn itself, so no resume prompt
+is sent. The count, the loop guards and the no-progress pause work as for
+H1; the event log shows `carried`, `rotated` (with `via: clear`), `rearmed`.
+The re-armed native goal is a new one: its clock and turn count start over
+(M0 U3). A refused `/clear` is toasted and logged `failed` (`during:
+rotate`), nothing moves, and the rotation is tried again after
+`minTurnsBetweenRotations` goal checks (H1 instead waits for a rotation at an
+ordinary turn end, which H3 never makes; with 0 it retries at every check,
+a fork each time); a re-arm refused after the clear keeps `needsRearm`
+(toast, status) and `/ralph resume` re-arms it.
 
 **No-progress pause** (not a setting): when a rotation is due and the
 repository is unchanged since the last rotation (same `HEAD`, `git status`
@@ -68,6 +93,15 @@ writer is a `$.model.fork` of the session's model), runs read-only git only (`gi
 
 ## Known limits
 
+- The re-arm claim window (#442, reviewed for H3 in #450): a re-arm first
+  takes `needsRearm` (compare-and-swap), then runs `/goal`. For a `/clear`
+  you type, the claim waits for a timer after the new session starts. For
+  Ralph's own `/clear` (H3) carry, claim and `/goal` run back to back inside
+  the one `turn.complete` hook that started the clear, so no `/goal clear`,
+  pause or second clear of this session can land in between; another
+  session's write can't take the claim (the key is this session's). What is
+  left is a process dying between the claim and the command, which ends the
+  session too.
 - A re-arm the engine refuses is toasted and logged as `failed`; the goal
   keeps `needsRearm`, and `/ralph resume` retries it. A process that dies
   between claiming the re-arm and running `/goal` loses it: run `/goal

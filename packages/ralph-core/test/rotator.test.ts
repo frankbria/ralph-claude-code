@@ -33,3 +33,13 @@ test('a rotation is counted on the goal and logged; another goal is never counte
   await recordRotation(io, S1, 'tests pass')
   assert.equal((await goalFor(io, S1))?.rotations, 0)
 })
+
+test('an H3 packet says the session was cleared and the goal re-armed, and carries the last verdict', () => {
+  const packet = rotationPacket('# Ralph handoff', 2, { via: 'clear', verdict: '[tests pass]: 3 failing' })
+  assert.match(packet, /^Ralph rotated this session's context \(rotation 2\) by clearing it/)
+  assert.match(packet, /re-armed/)
+  assert.match(packet, /The goal's last check said: \[tests pass\]: 3 failing/)
+  assert.match(packet, /First, rerun the commands under "3\. Evidence to re-surface"/)
+  assert.ok(packet.endsWith('\n# Ralph handoff'))
+  assert.doesNotMatch(rotationPacket('h', 1), /last check/)
+})

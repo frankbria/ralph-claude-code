@@ -64,8 +64,9 @@ Private, not published.
   `{ error }`, never throws; `rotationThreshold(config, window)`,
   `rotationDue(config, usage)`, `rotationSummary(settings, window)`):
   `rotate` (default true), `rotateAtPercent` (whole 0–95, default 60, 0 =
-  off), `rotateAtTokens` (whole ≥ 0, default 0 = off); both 0 with `rotate`
-  on is an error. The threshold is the lower of the two in this window; a
+  off), `rotateAtTokens` (whole ≥ 0, default 0 = off), `rotateBy` (`compact`,
+  the default, or `clear`: ADR 0003's H1 or H3, as `config.by`); both
+  thresholds 0 with `rotate` on is an error. The threshold is the lower of the two in this window; a
   rotation is never due while context is unknown (right after a compaction).
 - **Clean boundary** (`boundarySkip(turn, agents)`): why a main-thread
   turn end is not a place to rotate (`aborted`, `turn-<reason>` for any
@@ -82,8 +83,10 @@ Private, not published.
   `HANDOFF_FILE` (`.ralph/handoff.md`, first line `<!-- ralph-handoff n -->`)
   by compare-and-swap after moving the previous one to
   `HANDOFF_DIR/<n mod 20>.md` (`HANDOFF_ARCHIVE_MAX` = 20; the slot is written by compare-and-swap and never replaced by an older handoff), and resolves to `n`.
-- **Rotator** (ADR 0003, H1): `rotationPacket(handoff, rotation)` is what
-  the compacted conversation becomes (what to do first: re-show the evidence
+- **Rotator** (ADR 0003, H1; H3 with `rotateBy: clear`): `rotationPacket(handoff,
+  rotation, { via?, verdict? })` is what the rotated context starts from (`via:
+  'clear'`: worded for a cleared session whose goal Ralph re-armed, with the
+  goal check's last `verdict`); for H1 it is what the compacted conversation becomes (what to do first: re-show the evidence
   for the goal's evaluator, continue from in-flight and next steps, never
   retry a dead end; then the handoff); `recordRotation(io, key, condition,
   extra)` adds one to the goal's `rotations` by compare-and-swap (only while
