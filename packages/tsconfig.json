@@ -14,5 +14,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["context-packet/src", "ralph-core/src", "ralph-core/test", "cli/src", "cli/test"]
+  "include": ["context-packet/src", "context-packet/test", "ralph-core/src", "ralph-core/test", "cli/src", "cli/test"]
 }

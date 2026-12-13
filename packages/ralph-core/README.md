@@ -124,6 +124,9 @@ Private, not published.
   `key`. `goal.json` is the record and the log its trail: they can't change
   in one step, so a failed append after a recorded change throws "the goal
   was recorded, but its … event was not logged".
+- **Packet** (`collectPacket(io, key, providers, ctx)`): `buildPacket` from
+  context-packet, with each `failed: …` provider appended to the event log as
+  `provider-failed` (`provider`, `reason`; a lost line never stops the packet).
 - **Display**: `display()` turns control characters into `?`; every report
   passes goal text through it, since `.ralph/` may be committed.
 - **API** (`src/index.ts`): `GOAL_FILE`, `sessionKey`, `parseGoals`,
@@ -133,7 +136,7 @@ Private, not published.
   `scanNativeGoal`, `nativeEnding`, `pauseGoal`, `resumeGoal`, `claimRearm`, `releaseRearm`, `settleGoal`,
   `statusReport`, `statusLine`, `formatTokens`, `display`, `DEFAULT_ROTATION`,
   `MAX_PERCENT`, `rotationConfig`, `rotationThreshold`, `rotationDue`, `rotationSummary`, `boundarySkip`, `HANDOFF_FILE`, `HANDOFF_DIR`, `HANDOFF_ARCHIVE_MAX`,
-  `HANDOFF_SECTIONS`, `handoffPrompt`, `parseHandoff`, `renderHandoff`, `gitStatusSection`, `saveHandoff`.
+  `HANDOFF_SECTIONS`, `handoffPrompt`, `parseHandoff`, `renderHandoff`, `gitStatusSection`, `saveHandoff`, `collectPacket`.
 
 ## Tests
 

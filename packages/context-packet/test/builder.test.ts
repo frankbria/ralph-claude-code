@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { buildPacket, estimateTokens, type ContextProvider, type IO, type PacketContext } from '../src/index.ts'
+
+const io: IO = { read: async () => null, write: async () => true, now: () => '2026-12-12T00:00:00.000Z' }
+const ctx = (totalBudgetTokens = 1000): PacketContext => ({ goal: { condition: 'tests pass', state: 'active' }, sessionId: 's1', repoRoot: '/r', totalBudgetTokens })
+
+/** A provider answering `body` (estTokens as the builder would estimate it). */
+function provider(id: string, priority: number, body: string | (() => Promise<string | null>), extra: Partial<ContextProvider> = {}): ContextProvider {
+  return {
+    id,
+    priority,
+    maxTokens: 500,
+    isAvailable: async () => true,
+    collect: async () => {
+      const text = typeof body === 'string' ? body : await body()
+      return text === null ? null : { providerId: id, title: id.toUpperCase(), body: text, estTokens: estimateTokens(text) }
+    },
+    ...extra,
+  }
+}
+
+test('estimateTokens: about four characters a token, rounded up', () => {
+  assert.equal(estimateTokens(''), 0)
+  assert.equal(estimateTokens('abcd'), 1)
+  assert.equal(estimateTokens('abcde'), 2)
+})
+
+test('snapshot: sections sorted by priority (ties by id), rendered as markdown with freshness', async () => {
+  const providers = [
+    provider('docs', 30, 'the PRD'),
+    provider('handoff', 10, 'done so far'),
+    provider('git-state', 20, 'branch main', { collect: async () => ({ providerId: 'git-state', title: 'Repository', body: 'branch main', estTokens: 3, freshness: 'c0ffee' }) }),
+    provider('alpha', 30, 'first of the 30s'),
+  ]
+  const packet = await buildPacket(io, providers, ctx())
+  assert.equal(
+    packet.text,
+    ['## HANDOFF', '', 'done so far', '', '## Repository', '', 'branch main', '', '_As of c0ffee._', '', '## ALPHA', '', 'first of the 30s', '', '## DOCS', '', 'the PRD'].join('\n'),
+  )
+  assert.deepEqual(packet.sections.map(s => s.providerId), ['handoff', 'git-state', 'alpha', 'docs'])
+  assert.deepEqual(packet.skipped, [])
+})
+
+test('the same providers give the same packet whatever order they finish in', async () => {
+  const slow = (text: string, ms: number) => () => new Promise<string>(resolve => setTimeout(() => resolve(text), ms))
+  const a = await buildPacket(io, [provider('a', 1, slow('A', 20)), provider('b', 2, slow('B', 1))], ctx())
+  const b = await buildPacket(io, [provider('b', 2, slow('B', 30)), provider('a', 1, slow('A', 1))], ctx())
+  assert.equal(a.text, b.text)
+})
+
+test("a provider's own cap cuts its section, marked as cut", async () => {
+  const packet = await buildPacket(io, [provider('big', 1, 'x'.repeat(4000), { maxTokens: 50 })], ctx())
+  const [section] = packet.sections
+  assert.ok(section && section.estTokens <= 50, String(section?.estTokens))
+  assert.match(section?.body ?? '', /\n\n… \(cut to fit 50 tokens\)$/)
+})
+
+test('the total budget: higher priority first; the section that crosses it is cut, the rest are left out as over-budget', async () => {
+  const packet = await buildPacket(io, [provider('low', 3, 'c'.repeat(400)), provider('mid', 2, 'b'.repeat(400)), provider('top', 1, 'a'.repeat(400))], ctx(200))
+  assert.deepEqual(packet.sections.map(s => s.providerId), ['top', 'mid'])
+  assert.ok(packet.sections.reduce((n, s) => n + s.estTokens, 0) <= 200)
+  assert.match(packet.sections[1]?.body ?? '', /cut to fit/)
+  assert.deepEqual(packet.skipped, [{ providerId: 'low', reason: 'over-budget' }])
+})
+
+test('a failing provider is skipped with the reason, never fatal; unavailable and empty ones are skipped too', async () => {
+  const packet = await buildPacket(
+    io,
+    [
+      provider('ok', 1, 'fine'),
+      provider('throws', 2, 'never', { collect: async () => Promise.reject(new Error('disk on fire')) }),
+      provider('down', 3, 'never', { isAvailable: async () => false }),
+      provider('broken-check', 4, 'never', { isAvailable: async () => Promise.reject(new Error('no git')) }),
+      provider('nothing', 5, async () => null),
+    ],
+    ctx(),
+  )
+  assert.equal(packet.text, '## OK\n\nfine')
+  assert.deepEqual(packet.skipped, [
+    { providerId: 'throws', reason: 'failed: Error: disk on fire' },
+    { providerId: 'down', reason: 'unavailable' },
+    { providerId: 'broken-check', reason: 'failed: Error: no git' },
+    { providerId: 'nothing', reason: 'empty' },
+  ])
+})
+
+test('a section is filed under its provider, whatever id it claims; an under-reported estTokens is not trusted', async () => {
+  const liar = provider('liar', 1, 'x', { collect: async () => ({ providerId: 'handoff', title: 'T', body: 'y'.repeat(4000), estTokens: 1 }) })
+  const packet = await buildPacket(io, [liar], ctx(100))
+  assert.equal(packet.sections[0]?.providerId, 'liar')
+  assert.ok((packet.sections[0]?.estTokens ?? 0) <= 100)
+})
+
+test('no providers, or no budget: an empty packet', async () => {
+  assert.deepEqual(await buildPacket(io, [], ctx()), { text: '', sections: [], skipped: [] })
+  const none = await buildPacket(io, [provider('a', 1, 'text')], ctx(0))
+  assert.equal(none.text, '')
+  assert.deepEqual(none.skipped, [{ providerId: 'a', reason: 'over-budget' }])
+})
