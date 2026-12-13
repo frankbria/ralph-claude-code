@@ -56,6 +56,11 @@ let pendingClear: Promise<{ key: string; native: NativeGoal } | undefined> | und
 // /compact (ADR 0003: recognised by this flag, never by the trigger).
 let packet: string | undefined
 
+// Ralph's own /clear (H3, `rotateBy: clear`), set while it runs: the start
+// that follows hands the new session the packet and leaves the re-arm to the
+// rotation (inline, no timer), which reads the carried goal back from here.
+let clearing: { key: string; packet: string; carried?: GoalRecord } | undefined
+
 // The native goal's unmet verdict, set when Ralph ended a /goal run's turn at
 // its check to rotate there; turn.complete hands it back as the next prompt.
 let resumeWith: string | undefined
@@ -248,6 +253,9 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
   try {
     const skip = await rotationBlocked($, key, goal, turn)
     if (skip) return await skipped(skip)
+    // An active goal blocks every turn end until met, so an ordinary turn end under one means the
+    // native goal stopped on its own (its pause after repeated unmet checks): H3's re-arm would restart it.
+    if (rotation.config.by === 'clear' && resumeWith === undefined) return await skipped('rotateBy clear rotates only at a goal check')
     // ADR 0003: refuse to rotate on a build the rotation was not verified on.
     const { version, base } = await $.session.version()
     if (!versionAtLeast(base, MIN_CLAUDE_CODE)) return await skipped(`claude-code ${version} is older than ${MIN_CLAUDE_CODE}`)
@@ -268,6 +276,8 @@ async function monitor($: EngineInterface, key: string, goal: GoalRecord | undef
       failedRotation.add(key)
       return await skipped(`the handoff writer failed: ${note.error}`)
     }
+    // $ may cross into a function only at a call spelled out in full (the engine's rule).
+    if (rotation.config.by === 'clear') return await rotateByClear($, key, goal, handoff, now, progress)
     return await rotate($, key, goal, handoff, now, progress)
   } catch (err) {
     failedRotation.add(key)
@@ -301,6 +311,50 @@ async function rotate($: EngineInterface, key: string, goal: GoalRecord, handoff
   await recordRotation(io, key, goal.condition, { tokensBefore: now?.tokens }, progress).catch(err =>
     appendEvent(io, { event: 'failed', key, during: 'record-rotation', reason: String(err) }).catch(() => undefined),
   )
+  return true
+}
+
+// The Rotator's H3 path (ADR 0003, `rotateBy: clear`): /clear from
+// turn.complete, the tested call site (M0 U2). Live on 2.1.337 the old
+// session's end and the new one's start run inside the command, so by its
+// return the goal has moved to the new session (carryGoalAcrossClear) and the
+// start has handed it the packet as context. The re-arm then runs right here,
+// claim and /goal back to back, rather than from a timer as for a /clear the
+// person types (#450: Ralph's own clear leaves no window for a /goal clear or
+// a pause to land in). The re-armed /goal starts the next turn itself, so a
+// verdict Ralph ended the turn on goes into the packet, not a resume prompt.
+async function rotateByClear($: EngineInterface, key: string, goal: GoalRecord, handoff: string, now: ContextUsage | undefined, progress: string | undefined): Promise<boolean> {
+  const io = engineIO($)
+  const own: NonNullable<typeof clearing> = { key, packet: rotationPacket(handoff, goal.rotations + 1, { via: 'clear', verdict: resumeWith }) }
+  clearing = own
+  try {
+    await $.command.run({ command: 'clear' })
+  } catch (err) {
+    failedRotation.add(key)
+    $.ui.toast(`ralph: could not rotate the context: ${String(err)}`)
+    await appendEvent(io, { event: 'failed', key, during: 'rotate', reason: String(err) }).catch(() => undefined)
+    return false
+  } finally {
+    clearing = undefined
+  }
+  // The session was cleared: there is nothing left to resume with a prompt.
+  resumeWith = undefined
+  const carried = own.carried
+  // Not carried: the transcript showed the goal met or cleared (now marked so), or the start never reached Ralph.
+  if (!carried) {
+    const ended = await goalFor(io, key)
+    if (ended?.state !== 'met' && ended?.state !== 'cleared') {
+      $.ui.toast('ralph: cleared the context but could not carry the goal across; run /goal again to go on')
+      await appendEvent(io, { event: 'failed', key, during: 'rotate', reason: 'the goal was not carried across the clear' }).catch(() => undefined)
+    }
+    return false
+  }
+  const to = sessionKey(AGENT, carried.sessionId)
+  turnsSince.set(to, 0)
+  await recordRotation(io, to, carried.condition, { tokensBefore: now?.tokens, via: 'clear' }, progress).catch(err =>
+    appendEvent(io, { event: 'failed', key: to, during: 'record-rotation', reason: String(err) }).catch(() => undefined),
+  )
+  await rearm($, to, carried.condition)
   return true
 }
 
@@ -399,6 +453,7 @@ export const register: Register = (on, options) => {
 
   on('classic.SessionStart', async ($, e, next) => {
     const io = engineIO($)
+    let context: string | undefined
     // Whatever this start is, a pending clear is settled or dropped here.
     const pending = pendingClear
     pendingClear = undefined
@@ -408,8 +463,13 @@ export const register: Register = (on, options) => {
         const to = { key: sessionKey(AGENT, e.session_id), sessionId: e.session_id }
         try {
           const goal = await carryGoalAcrossClear(io, ended.key, to, ended.native)
+          if (clearing?.key === ended.key) {
+            // Ralph's own clear (H3): the rotation re-arms; the new session starts from the packet.
+            clearing.carried = goal
+            if (goal) context = clearing.packet
+          }
           // A paused goal moves without re-arming: /ralph resume will.
-          if (goal?.state === 'active') $.clock.after(0, () => rearm($, to.key, goal.condition))
+          else if (goal?.state === 'active') $.clock.after(0, () => rearm($, to.key, goal.condition))
         } catch (err) {
           $.ui.toast(`ralph: could not restore the goal after /clear: ${String(err)}`)
           await appendEvent(io, { event: 'failed', key: to.key, during: 'clear', reason: String(err) }).catch(() => undefined)
@@ -422,7 +482,8 @@ export const register: Register = (on, options) => {
       if (goal) await appendEvent(io, { event: 'compacted', key, state: goal.state }).catch(() => undefined)
     }
     await refreshStatus($, sessionKey(AGENT, e.session_id)).catch(() => undefined)
-    return next(e)
+    const result = await next(e)
+    return context === undefined ? result : { ...result, additionalContext: [...(result.additionalContext ?? []), context] }
   })
 
   // Each main-thread turn: settle the record from the native goal's verdict
@@ -467,7 +528,8 @@ export const register: Register = (on, options) => {
         const key = sessionKey(AGENT, await $.session.id())
         const goal = await settledGoal($, key, TRANSCRIPT_CHUNK)
         await refreshStatus($, key, goal)
-        if (await monitor($, key, goal, await usage($), e)) await refreshStatus($, key)
+        // Re-read the id: an H3 rotation moved the goal to a new session.
+        if (await monitor($, key, goal, await usage($), e)) await refreshStatus($, sessionKey(AGENT, await $.session.id()))
       })().catch(() => undefined)
       // Rotated or not, a /goal run Ralph ended goes on, unless the user interrupted it.
       // An interrupted turn is the user's to go on with.

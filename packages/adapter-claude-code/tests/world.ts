@@ -34,6 +34,8 @@ export const repo: { head: string; diff: string; untracked: Record<string, strin
 export const processes: string[] = []
 /** Each compaction as the engine ran it: the trigger and the conversation it became. */
 export const compactions: { trigger: string; messages: { role: string; text: string }[]; handoffBefore?: string }[] = []
+/** What each classic.SessionStart answered (the plugin's additionalContext for the model), in order. */
+export const starts: { source: string; additionalContext?: string[] }[] = []
 /** What `$.session.version()` answers. */
 export const version = { version: '2.1.333 (Claude Code)', base: '2.1.333' as string | undefined }
 /** What `$.model.fork` answers (`reason`: it can't), and the prompts it was given. */
@@ -44,6 +46,7 @@ const rel = (path: string): string => (path.includes('/.ralph/') ? path.slice(pa
 
 // The test's engine, so /compact can raise session.compact through the plugin as Claude Code does.
 let engineOf: Engine | undefined
+let clears = 0
 
 export function world(on: On, seed: Record<string, string> = {}, $?: Engine): MockClock {
   engineOf = $
@@ -61,6 +64,8 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
   compactions.length = 0
   nativeStop.block = undefined
   submitted.length = 0
+  starts.length = 0
+  clears = 0
   Object.assign(version, { version: '2.1.333 (Claude Code)', base: '2.1.333' })
   Object.assign(fork, { text: '## 2. Done so far\nwork done', reason: undefined, prompts: [] })
   Object.assign(git, { exitCode: 0, stdout: '## main\n', stderr: '', throws: undefined })
@@ -107,6 +112,16 @@ export function world(on: On, seed: Record<string, string> = {}, $?: Engine): Mo
       const result = await engineOf.session.compact({ trigger: 'manual', messages: [] })
       compactions.push({ trigger: 'manual', messages: (result.messages ?? []).map(m => ({ role: m.role, text: m.text })), handoffBefore })
       context.tokens = undefined // unknown until the next request (M0 U5)
+    }
+    if (e.command === 'clear') {
+      // As live on 2.1.337: the old session ends and the new one starts before the command returns.
+      if (!engineOf) throw new Error('world: pass $ to clear')
+      const from = session.id
+      await engineOf.session.end({ reason: 'clear', sessionId: from, resume: { id: from } })
+      session.id = `${from.split('~')[0]}~${++clears}`
+      const r = await engineOf.classic.SessionStart({ source: 'clear', session_id: session.id, transcript_path: transcriptOf(session.id) })
+      starts.push({ source: 'clear', additionalContext: r.additionalContext })
+      context.tokens = 20_000
     }
     return { text: '' }
   })

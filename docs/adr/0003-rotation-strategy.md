@@ -117,6 +117,24 @@ goal, which a compatibility check at `session.start` can detect:
    inside some hooks). Then submit the packet with `$.prompt.submit`. The re-armed goal is a new native
    goal: its clock and turn count restart.
 
+### H3 as a setting (#450, 2026-12-12)
+
+H3 is built as the opt-in `rotateBy: clear` (userConfig); `compact` (H1)
+stays the default. Live on 2.1.337, a `/clear` Ralph awaits from
+`turn.complete` runs `session.end` and `classic.SessionStart` before it
+returns, so the rotation does steps 3–4 inside that one hook: the start
+hook moves the goal and hands the packet to the new session as
+`additionalContext` (step 4's `$.prompt.submit` is not needed, and the
+packet is in context before the re-armed goal's first turn), and the
+re-arm runs right after the clear returns, not from a timer. The re-armed
+`/goal` starts the next turn itself, so the one-turn rule above sends no
+resume prompt: the verdict goes into the packet. H3 rotates only at a goal check: an ordinary turn end under an active goal means the native goal stopped on its own (its pause), which a re-arm would override. Live: one `/goal` run, three
+H3 rotations (`rotated` 1–3 with `via: clear`, each in a new session id, each
+`rearmed`), then `met`. Running carry, claim and re-arm back to back inside
+Ralph's own hook closes the claim window #442 left open for this path (see
+the adapter README's Known limits). The ADR's step 4 timer stays for a
+`/clear` the person types.
+
 ### Why not H2 or H4
 
 - **H2** adds a re-arm that nothing needs: compaction never dropped the goal

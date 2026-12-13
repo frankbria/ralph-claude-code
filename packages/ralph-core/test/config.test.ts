@@ -5,13 +5,13 @@ import { DEFAULT_ROTATION, rotationConfig, rotationDue, rotationSummary, rotatio
 
 test('no options: the defaults (rotate at 60% of the window)', () => {
   assert.deepEqual(rotationConfig({}), { config: DEFAULT_ROTATION })
-  assert.deepEqual(DEFAULT_ROTATION, { rotate: true, atPercent: 60, atTokens: 0, minTurns: 3, maxRotations: 20 })
+  assert.deepEqual(DEFAULT_ROTATION, { rotate: true, atPercent: 60, atTokens: 0, minTurns: 3, maxRotations: 20, by: 'compact' })
 })
 
 test('valid thresholds are taken as given', () => {
-  assert.deepEqual(rotationConfig({ rotateAtPercent: 0, rotateAtTokens: 600_000 }), { config: { rotate: true, atPercent: 0, atTokens: 600_000, minTurns: 3, maxRotations: 20 } })
-  assert.deepEqual(rotationConfig({ rotate: false, rotateAtPercent: 0, rotateAtTokens: 0 }), { config: { rotate: false, atPercent: 0, atTokens: 0, minTurns: 3, maxRotations: 20 } })
-  assert.deepEqual(rotationConfig({ rotateAtPercent: 95 }), { config: { rotate: true, atPercent: 95, atTokens: 0, minTurns: 3, maxRotations: 20 } })
+  assert.deepEqual(rotationConfig({ rotateAtPercent: 0, rotateAtTokens: 600_000 }), { config: { rotate: true, atPercent: 0, atTokens: 600_000, minTurns: 3, maxRotations: 20, by: 'compact' } })
+  assert.deepEqual(rotationConfig({ rotate: false, rotateAtPercent: 0, rotateAtTokens: 0 }), { config: { rotate: false, atPercent: 0, atTokens: 0, minTurns: 3, maxRotations: 20, by: 'compact' } })
+  assert.deepEqual(rotationConfig({ rotateAtPercent: 95 }), { config: { rotate: true, atPercent: 95, atTokens: 0, minTurns: 3, maxRotations: 20, by: 'compact' } })
 })
 
 test('invalid values are rejected with a message naming the field', () => {
@@ -24,6 +24,8 @@ test('invalid values are rejected with a message naming the field', () => {
     [{ rotateAtTokens: 1.5 }, /rotateAtTokens/],
     [{ rotate: 'yes' }, /rotate must be true or false/],
     [{ rotateAtPercent: 0, rotateAtTokens: 0 }, /both 0/],
+    [{ rotateBy: 'reset' }, /rotateBy must be "compact" or "clear", not "reset"/],
+    [{ rotateBy: 1 }, /rotateBy/],
   ] as const) {
     const result = rotationConfig(options)
     assert.ok('error' in result, JSON.stringify(options))
@@ -76,4 +78,17 @@ test('an invalid value that JSON cannot show still gives an error, never a throw
 
 test('/ralph status shows the rotation settings with no goal too', () => {
   assert.equal(statusReport(undefined, undefined, 'off (invalid setting: x)'), 'no goal recorded for this session\nrotation: off (invalid setting: x)')
+})
+
+test('rotateBy: compaction (H1) by default, /clear + re-arm (H3) only when chosen', () => {
+  const by = (o: Record<string, unknown>) => {
+    const r = rotationConfig(o)
+    if ('error' in r) throw new Error(r.error)
+    return r.config.by
+  }
+  assert.equal(by({}), 'compact')
+  assert.equal(by({ rotateBy: 'compact' }), 'compact')
+  assert.equal(by({ rotateBy: 'clear' }), 'clear')
+  assert.equal(rotationSummary(rotationConfig({ rotateBy: 'clear' }), 1_000_000), 'at 600K: 60% of the window, by /clear and re-arm')
+  assert.equal(rotationSummary(rotationConfig({}), 1_000_000), 'at 600K: 60% of the window')
 })

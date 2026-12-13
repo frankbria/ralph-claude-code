@@ -38,6 +38,16 @@
       "title": "Maximum rotations per goal",
       "description": "Most rotations Ralph makes for one goal, a whole number; 0 for no limit. Past it the goal runs on and Claude Code compacts on its own.",
       "default": 20
+    },
+    "rotateBy": {
+      "type": "string",
+      "title": "Rotate by",
+      "description": "How Ralph rotates: \"compact\" (the default) compacts the session with its handoff and keeps the native /goal running; \"clear\" clears the session, re-arms the /goal with the same condition and starts the new session from the handoff (ADR 0003's fallback, for builds where compaction drops the goal or keeps too much).",
+      "options": [
+        "compact",
+        "clear"
+      ],
+      "default": "compact"
     }
   }
 }
