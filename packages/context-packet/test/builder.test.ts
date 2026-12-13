@@ -187,3 +187,26 @@ test('a section given as a class instance with getters is read field by field', 
   const packet = await buildPacket(io, [provider('c', 1, 'x', { collect: async () => new Section() })], ctx())
   assert.equal(packet.text, '## Class\n\nfrom a getter')
 })
+
+test('a provider that changes ctx changes neither the budget nor what the next provider sees', async () => {
+  const seen: string[] = []
+  const meddler = provider('a', 1, 'x', { collect: async (_io, c) => { c.totalBudgetTokens = 10_000; c.goal.condition = 'changed'; return null } })
+  const watcher = provider('b', 2, 'x', { collect: async (_io, c) => { seen.push(c.goal.condition); return { providerId: 'b', title: 'B', body: 'y'.repeat(4000), estTokens: 1000 } } })
+  const packet = await buildPacket(io, [meddler, watcher], ctx(100))
+  assert.deepEqual(seen, ['tests pass'])
+  assert.ok(estimateTokens(packet.text) <= 100)
+})
+
+test('a provider whose maxTokens getter throws is skipped as failed, the rest still build', async () => {
+  const bad = provider('bad', 1, 'x')
+  Object.defineProperty(bad, 'maxTokens', { get: () => { throw new Error('no config') } })
+  const packet = await buildPacket(io, [bad, provider('b', 2, 'ok')], ctx())
+  assert.deepEqual(packet.skipped, [{ providerId: 'bad', reason: 'failed: Error: no config' }])
+  assert.deepEqual(packet.sections.map(s => s.providerId), ['b'])
+})
+
+test('a fence in text with bare CR line endings is still closed by a cut', async () => {
+  const body = 'intro\r```sh\r' + 'echo hi\r'.repeat(500)
+  const packet = await buildPacket(io, [provider('a', 1, body, { maxTokens: 60 })], ctx())
+  assert.match(packet.sections[0]?.body ?? '', /\n```\n\n… \(cut to fit 60 tokens\)$/)
+})

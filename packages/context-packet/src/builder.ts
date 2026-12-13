@@ -33,7 +33,7 @@ const cost = (s: ContextSection): number => Math.max(s.estTokens, estimateTokens
 /** The fence still open at the end of `text` (a CommonMark ``` or ~~~ run), or ''. */
 function openFence(text: string): string {
   let open = ''
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.split(/\r\n?|\n/)) {
     const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     const run = m?.[1]
     // A backtick fence's info string has no backtick (```x``` is inline code, not a fence).
@@ -76,15 +76,16 @@ function cut(s: ContextSection, tokens: number): ContextSection {
   }
 }
 
-/** One provider's section, or why there is none. Never throws. */
-async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<ContextSection | string> {
+/** One provider's section with its cap, or why there is none. Never throws, whatever the provider's getters do. */
+async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<{ section: ContextSection; cap: number } | string> {
   try {
+    const cap = tokensOf(p.maxTokens)
     if (!(await p.isAvailable(io))) return 'unavailable'
     const section = await p.collect(io, ctx)
     if (!section) return 'empty'
     // Read field by field (a class's getters survive), as text; an estimate that isn't a number (NaN, negative) is ignored.
     const { title, body, estTokens, freshness } = section
-    return { providerId: p.id, title: String(title), body: String(body), estTokens: estTokens >= 0 ? estTokens : 0, ...(freshness ? { freshness: String(freshness) } : {}) }
+    return { cap, section: { providerId: p.id, title: String(title), body: String(body), estTokens: estTokens >= 0 ? estTokens : 0, ...(freshness ? { freshness: String(freshness) } : {}) } }
   } catch (err) {
     return `failed: ${describe(err)}`
   }
@@ -93,15 +94,16 @@ async function collect(io: IO, p: ContextProvider, ctx: PacketContext): Promise<
 /** Builds the packet from `providers` within `ctx.totalBudgetTokens`. Providers run concurrently; the result does not depend on their timing. */
 export async function buildPacket(io: IO, providers: readonly ContextProvider[], ctx: PacketContext): Promise<Packet> {
   const ordered = [...providers].sort((a, b) => a.priority - b.priority || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  const collected = await Promise.all(ordered.map(p => collect(io, p, ctx)))
+  // The budget is read before any provider runs, and each gets its own copy of ctx: none can change another's view or the budget.
+  let left = tokensOf(ctx.totalBudgetTokens)
+  const collected = await Promise.all(ordered.map(p => collect(io, p, { ...ctx, goal: { ...ctx.goal } })))
   const sections: ContextSection[] = []
   const skipped: SkippedProvider[] = []
-  let left = tokensOf(ctx.totalBudgetTokens)
   ordered.forEach((p, i) => {
-    const got = collected[i] as ContextSection | string
+    const got = collected[i] as Awaited<ReturnType<typeof collect>>
     if (typeof got === 'string') return void skipped.push({ providerId: p.id, reason: got })
-    const cap = tokensOf(p.maxTokens)
-    const capped = cut(got, cap)
+    const { section, cap } = got
+    const capped = cut(section, cap)
     // A cut can still cost more than asked (a long title): such a section is left out, never let past a limit.
     if (cost(capped) > cap) return void skipped.push({ providerId: p.id, reason: 'over-cap' })
     // The blank line joining it to the one before costs a token (2 chars), so the packet text stays in budget.
