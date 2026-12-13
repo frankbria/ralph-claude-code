@@ -64,11 +64,19 @@ test('evidenceOf: section 3 of the fork reply, cleaned and with a fence left ope
 
 test('evidenceOf: a first line longer than the cap is never cut into a broken command: it points at the handoff', () => {
   const ev = evidenceOf({ text: `## 3. Evidence to re-surface\nnpm test -- '${'x'.repeat(5000)}'\n- git status` })
-  assert.equal(ev, '(too long to quote here: read section "3. Evidence to re-surface" in .ralph/handoff.md and rerun its commands)')
+  assert.equal(ev, '(too long to quote here: rerun the commands under "3. Evidence to re-surface" in the Handoff section below)')
 })
 
-test('evidenceOf: a runaway section is cut at a line, its fence closed, and points at the handoff', () => {
-  const ev = evidenceOf({ text: `## 3. Evidence to re-surface\n\`\`\`sh\n${'npm test\n'.repeat(1000)}` }) ?? ''
+test('evidenceOf: a runaway section is cut at a line between commands and points at the Handoff section, not the shared file', () => {
+  const ev = evidenceOf({ text: `## 3. Evidence to re-surface\n${'- npm test\n'.repeat(1000)}` }) ?? ''
   assert.ok(ev.length < MAX_EVIDENCE_CHARS + 100, String(ev.length))
-  assert.match(ev, /npm test\n```\n… \(cut; the rest is in \.ralph\/handoff\.md\)$/)
+  assert.match(ev, /^(- npm test\n)+… \(cut; the rest is under "3\. Evidence to re-surface" in the Handoff section below\)$/)
+  assert.doesNotMatch(ev, /\.ralph\/handoff\.md/)
+})
+
+test('evidenceOf: never cuts inside a fenced block or after a backslash continuation', () => {
+  const block = "```sh\npython3 - <<'PY'\n" + 'assert True\n'.repeat(500) + 'PY\n```'
+  assert.equal(evidenceOf({ text: `## 3. Evidence to re-surface\n- git status\n${block}` }), '- git status\n… (cut; the rest is under "3. Evidence to re-surface" in the Handoff section below)')
+  const continued = `- git status\nnpm test -- \\\n${'  --flag \\\n'.repeat(500)}  --last`
+  assert.equal(evidenceOf({ text: `## 3. Evidence to re-surface\n${continued}` }), '- git status\n… (cut; the rest is under "3. Evidence to re-surface" in the Handoff section below)')
 })
