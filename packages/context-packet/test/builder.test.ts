@@ -99,3 +99,23 @@ test('no providers, or no budget: an empty packet', async () => {
   assert.equal(none.text, '')
   assert.deepEqual(none.skipped, [{ providerId: 'a', reason: 'over-budget' }])
 })
+
+test('a section cut inside a fence gets the fence closed before the marker, so what follows stays markdown', async () => {
+  const body = 'intro\n````sh\n' + 'echo hi\n'.repeat(500)
+  const packet = await buildPacket(io, [provider('docs', 1, body, { maxTokens: 60 }), provider('next', 2, 'after')], ctx())
+  const cutBody = packet.sections[0]?.body ?? ''
+  assert.match(cutBody, /\n````\n\n… \(cut to fit 60 tokens\)$/)
+  assert.match(packet.text, /\n## NEXT\n\nafter$/)
+  assert.ok((packet.sections[0]?.estTokens ?? 0) <= 60)
+})
+
+test('a section whose title alone is over what is left is left out, never past the budget', async () => {
+  const long = provider('long', 1, 'x', { collect: async () => ({ providerId: 'long', title: 'T'.repeat(400), body: 'body', estTokens: 1 }) })
+  const packet = await buildPacket(io, [long], ctx(50))
+  assert.deepEqual(packet.skipped, [{ providerId: 'long', reason: 'over-budget' }])
+})
+
+test("each section's estTokens is what the budget counted: its rendered text", async () => {
+  const packet = await buildPacket(io, [provider('a', 1, 'abcd')], ctx())
+  assert.equal(packet.sections[0]?.estTokens, estimateTokens('## A\n\nabcd'))
+})

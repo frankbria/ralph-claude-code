@@ -30,15 +30,33 @@ const render = (s: ContextSection): string => `## ${s.title}\n\n${s.body}${s.fre
 /** What a section costs: its rendered text, or what the provider said if that is more. */
 const cost = (s: ContextSection): number => Math.max(s.estTokens, estimateTokens(render(s)))
 
-/** The section cut so it costs at most `tokens`, marked as cut. */
+/** The fence still open at the end of `text` (a CommonMark ``` or ~~~ run), or ''. */
+function openFence(text: string): string {
+  let open = ''
+  for (const line of text.split('\n')) {
+    const run = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+    if (!run) continue
+    if (!open) open = run
+    else if (run[0] === open[0] && run.length >= open.length && line.trim() === run) open = ''
+  }
+  return open
+}
+
+/** The section cut so it costs at most `tokens`, marked as cut; a fence the cut leaves open is closed first. */
 function cut(s: ContextSection, tokens: number): ContextSection {
   if (cost(s) <= tokens) return s
   const marker = `\n\n… (cut to fit ${tokens} tokens)`
-  const room = Math.max(0, tokens * 4 - (render({ ...s, body: '' }).length + marker.length))
-  // Never end on half a surrogate pair.
-  const body = s.body.slice(0, room).replace(/[\uD800-\uDBFF]$/, '') + marker
-  const next = { ...s, body, estTokens: 0 }
-  return { ...next, estTokens: estimateTokens(render(next)) }
+  let room = Math.max(0, tokens * 4 - (render({ ...s, body: '' }).length + marker.length))
+  for (;;) {
+    // Never end on half a surrogate pair.
+    let body = s.body.slice(0, room).replace(/[\uD800-\uDBFF]$/, '')
+    const fence = openFence(body)
+    if (fence) body += `${body.endsWith('\n') ? '' : '\n'}${fence}`
+    const next = { ...s, body: body + marker, estTokens: 0 }
+    const over = estimateTokens(render(next)) - tokens
+    if (over <= 0 || room === 0) return { ...next, estTokens: estimateTokens(render(next)) }
+    room = Math.max(0, room - over * 4)
+  }
 }
 
 /** One provider's section, or why there is none. Never throws. */
@@ -64,8 +82,9 @@ export async function buildPacket(io: IO, providers: readonly ContextProvider[],
     if (typeof got === 'string') return void skipped.push({ providerId: p.id, reason: got })
     const capped = cut(got, p.maxTokens)
     const fitted = cost(capped) <= left ? capped : left >= MIN_SECTION_TOKENS ? cut(capped, left) : undefined
-    if (!fitted) return void skipped.push({ providerId: p.id, reason: 'over-budget' })
-    sections.push(fitted)
+    // A cut can still cost more than is left (a long title): leave it out, never go past the budget.
+    if (!fitted || cost(fitted) > left) return void skipped.push({ providerId: p.id, reason: 'over-budget' })
+    sections.push({ ...fitted, estTokens: cost(fitted) })
     left -= cost(fitted)
   })
   return { text: sections.map(render).join('\n\n'), sections, skipped }

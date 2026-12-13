@@ -36,14 +36,16 @@ note on CodeFRAME compatibility.
   2. sort by `priority` (lower first), ties by `id`;
   3. cut each section to its provider's `maxTokens`;
   4. fill `ctx.totalBudgetTokens` in that order: a section that doesn't fit
-     is cut to what is left (marked `… (cut to fit N tokens)`), or left out
-     as `over-budget` when fewer than `MIN_SECTION_TOKENS` (32) remain;
+     is cut to what is left (marked `… (cut to fit N tokens)`; a code fence
+     the cut leaves open is closed before the marker), or left out as
+     `over-budget` when fewer than `MIN_SECTION_TOKENS` (32) remain or even
+     the cut one costs more than is left: the packet never passes the budget;
   5. render each as `## <title>`, the body, and `_As of <freshness>._`,
      separated by a blank line.
 
   A section is filed under its provider's `id` whatever `providerId` it
   claims, and costs the larger of its `estTokens` and `estimateTokens` of
-  its rendered text (four characters a token, rounded up). `skipped` lists
+  its rendered text (the `estTokens` returned in `sections` is that cost) (four characters a token, rounded up). `skipped` lists
   every provider left out, in priority order; logging the failures is the
   caller's (Ralph: `collectPacket` in ralph-core appends `provider-failed`
   to `.ralph/events.jsonl`).
