@@ -1,9 +1,9 @@
 {
-  "name": "@ralph/context-packet",
+  "name": "context-packet",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "description": "The context-packet contract (v1) shared by Ralph and CodeFRAME: the IO interface, context provider types and the deterministic packet builder",
+  "keywords": ["claude-code", "ralph", "codeframe", "context", "agents"],
   "license": "MIT",
   "repository": {
     "type": "git",

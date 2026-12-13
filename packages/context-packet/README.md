@@ -3,9 +3,12 @@
 The contract shared by Ralph and CodeFRAME ([vision §4.4](../../docs/vision.md)):
 the `IO` interface every core function receives, the types of the context
 providers that rebuild a fresh session, and the packet builder that turns
-their sections into one packet (M3). Contract v1 (`version` 1.0.0). Private
-and unpublished until its npm name is picked (#419; `@ralph` is another
-owner's npm scope, so the internal name changes at publishing).
+their sections into one packet (M3). Contract v1 (`version` 1.0.0),
+published on npm as `context-packet` (#419):
+
+```bash
+npm install context-packet
+```
 
 ## Contract
 
@@ -55,15 +58,16 @@ note on CodeFRAME compatibility.
   caller's (Ralph: `collectPacket` in ralph-core appends `provider-failed`
   to `.ralph/events.jsonl`).
 
-## Publishing (not done yet)
+## Publishing
 
 Node runs the `.ts` sources directly inside this repo, but never strips
 types under `node_modules`, so the published package is built:
 `npm run build:packet` emits `dist/` (JavaScript and declarations,
 `tsconfig.build.json`), and `npm pack --dry-run` in this folder shows the
-tarball (`dist/`, this README, `package.json`); CI runs both. To publish:
-pick the name, set it and drop `"private": true` in `package.json`, then
-`npm publish` from this folder (`prepack` builds).
+tarball (`dist/`, this README, `package.json`); CI runs both. To publish a
+version: bump `version` in `package.json` (a contract change is a major
+bump), then `npm publish` from this folder while signed in to the npm
+account that owns `context-packet` (`prepack` builds).
 
 IO implementations: `$.fs` in [`adapter-claude-code`](../adapter-claude-code)
 (atomic `ifVersion` across sessions), Node in [`cli`](../cli), an in-memory
