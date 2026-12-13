@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { evidenceOf, goalFor, MIN_CLAUDE_CODE, onGoalCommand, readEvents, recordRotation, rotationPacket, versionAtLeast } from '../src/index.ts'
+import { evidenceOf, goalFor, MAX_EVIDENCE_CHARS, MIN_CLAUDE_CODE, onGoalCommand, readEvents, recordRotation, rotationPacket, versionAtLeast } from '../src/index.ts'
 import { memoryIO } from './memory-io.ts'
 
 const S1 = 'claude-code:s1'
@@ -59,4 +59,11 @@ test('evidenceOf: section 3 of the fork reply, cleaned and with a fence left ope
   assert.equal(evidenceOf({ text: '## 3. Evidence to re-surface\nNone.\n## 4. In flight\ny' }), undefined)
   assert.equal(evidenceOf({ text: '## 2. Done so far\nx' }), undefined)
   assert.equal(evidenceOf({ error: 'no fork' }), undefined)
+  assert.equal(evidenceOf({ text: '## 3. Evidence to re-surface\n(not written: the handoff writer left this section out)' }), undefined)
+})
+
+test('evidenceOf: a runaway section is cut at a line, its fence closed, and points at the handoff', () => {
+  const ev = evidenceOf({ text: `## 3. Evidence to re-surface\n\`\`\`sh\n${'npm test\n'.repeat(1000)}` }) ?? ''
+  assert.ok(ev.length < MAX_EVIDENCE_CHARS + 100, String(ev.length))
+  assert.match(ev, /npm test\n```\n… \(cut; the rest is in \.ralph\/handoff\.md\)$/)
 })

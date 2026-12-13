@@ -119,10 +119,16 @@ const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\
  * undefined when the fork failed, left it out or wrote "none".
  */
 export function evidenceOf(note: HandoffNote): string | undefined {
-  const text = 'text' in note ? parseHandoff(note.text).get(3) : undefined
-  if (!text || /^none\.?$/i.test(text.trim())) return undefined
-  return closeFences(clean(text))
+  const text = 'text' in note ? parseHandoff(note.text).get(3)?.trim() : undefined
+  if (!text || /^none\.?$/i.test(text) || text.startsWith('(not written')) return undefined
+  if (text.length <= MAX_EVIDENCE_CHARS) return closeFences(clean(text))
+  // The prompt quotes it ahead of everything else: a runaway section must not crowd out the goal.
+  const at = text.lastIndexOf('\n', MAX_EVIDENCE_CHARS)
+  return `${closeFences(clean(text.slice(0, at > 0 ? at : MAX_EVIDENCE_CHARS)))}\n… (cut; the rest is in .ralph/handoff.md)`
 }
+
+/** The most of section 3 the rehydration prompt quotes (about 1K tokens). */
+export const MAX_EVIDENCE_CHARS = 4_000
 
 /** The handoff note for `goal`: all seven sections, then the repository state. */
 export function renderHandoff(goal: GoalRecord, key: string, at: string, git: GitStatus, note: HandoffNote): string {

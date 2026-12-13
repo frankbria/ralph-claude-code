@@ -86,7 +86,7 @@ Private, not published.
 - **Rotator** (ADR 0003, H1; H3 with `rotateBy: clear`): `rotationPacket(handoff,
   rotation, { via?, verdict? })` is what the rotated context starts from (`via:
   'clear'`: worded for a cleared session whose goal Ralph re-armed, with the
-  goal check's last `verdict`; `evidence`: section 3 of the fork's reply, `evidenceOf(note)`, quoted as the first thing to do, #421); for H1 it is what the compacted conversation becomes (what to do first: re-show the evidence
+  goal check's last `verdict`; `evidence`: section 3 of the fork's reply, `evidenceOf(note)`, at most `MAX_EVIDENCE_CHARS` (4,000, cut at a line), quoted as the first thing to do, #421); for H1 it is what the compacted conversation becomes (what to do first: re-show the evidence
   for the goal's evaluator, continue from in-flight and next steps, never
   retry a dead end; then the handoff); `recordRotation(io, key, condition,
   extra)` adds one to the goal's `rotations` by compare-and-swap (only while
