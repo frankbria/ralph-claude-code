@@ -42,6 +42,7 @@ if [[ -n "${MOCK_DELAY:-}" ]]; then
 fi
 case "${MOCK_RESULT:-api_error}" in
     success) printf '%s\n' '{"type":"result","is_error":false,"result":"A successful turn"}' ;;
+    quota_stdout) printf "%s\n" "You've reached your 5-hour usage limit"; exit 1 ;;
     launch_failure) printf '%s\n' 'fixture: executable unavailable' >&2; exit 127 ;;
     *) printf '{"type":"result","is_error":true,"result":"%s"}\n' "${MOCK_ERROR_TEXT:-Prompt is too long}" ;;
 esac
@@ -318,7 +319,7 @@ init_submodule_fixture() {
 @test "stderr from a later background result stays visible without corrupting successful JSON" {
     init_circuit_breaker
     LIVE_OUTPUT=false
-    export MOCK_RESULT=success MOCK_WARNING="fixture: later diagnostic" MOCK_DELAY=1.8
+    export MOCK_RESULT=success MOCK_WARNING="Warning: recovered from an Error: during startup" MOCK_DELAY=1.8
     sleep() {
         if [[ "$1" == 10 ]]; then
             touch waited-for-child
@@ -332,11 +333,11 @@ init_submodule_fixture() {
     [ "$status" -eq 0 ]
     [ -f waited-for-child ]
     [[ "$output" == *"Analyzing Claude Code response"* ]]
-    grep -Fq 'fixture: later diagnostic' "$LIVE_LOG_FILE"
+    grep -Fq 'Warning: recovered from an Error: during startup' "$LIVE_LOG_FILE"
     grep -Fq 'A successful turn' "$LIVE_LOG_FILE"
     local response=( "$LOG_DIR"/claude_output_*.log )
     jq -e '.is_error == false and .result == "A successful turn"' "${response[0]}"
-    grep -Fq 'fixture: later diagnostic' "${response[0]}.stderr"
+    grep -Fq 'Warning: recovered from an Error: during startup' "${response[0]}.stderr"
 }
 
 @test "legacy background stderr does not mask a structured API failure" {
@@ -361,4 +362,36 @@ init_submodule_fixture() {
     [ "$status" -eq 2 ]
     [[ "$output" == *"Claude API 5-hour usage limit reached"* ]]
     grep -Fq '5-hour usage limit' "$LIVE_LOG_FILE"
+}
+
+@test "zero-exit stderr authentication failures halt even with a previously dirty tree" {
+    init_tracked_fixture
+    LIVE_OUTPUT=false
+    export MOCK_RESULT=success MOCK_WARNING="Error: authentication failed"
+    local n
+    for n in 1 2; do
+        run execute_claude_code "$n"
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"Error: authentication failed"* ]]
+        [[ "$output" != *"execution completed successfully"* ]]
+    done
+    run execute_claude_code 3
+    [ "$status" -eq 3 ]
+    jq -e '.state == "OPEN" and .consecutive_same_error == 3 and
+           .consecutive_no_progress == 3 and .last_progress_loop == 0' "$CB_STATE_FILE"
+    jq -e '.status == "failed" and .error == "cli_error_on_stderr"' "$PROGRESS_FILE"
+    grep -Fq 'Error: authentication failed' "$LIVE_LOG_FILE"
+}
+
+@test "stdout quota messages are not buried by a noisy stderr tail" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    export MOCK_RESULT=quota_stdout
+    MOCK_WARNING=$(printf 'fixture: harmless diagnostic %s\n' {1..40})
+    export MOCK_WARNING
+    run execute_claude_code 1
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Claude API 5-hour usage limit reached"* ]]
+    grep -Fq '5-hour usage limit' "$LIVE_LOG_FILE"
+    grep -Fq 'fixture: harmless diagnostic 40' "$LIVE_LOG_FILE"
 }

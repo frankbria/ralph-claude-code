@@ -252,11 +252,7 @@ EOF
     [[ $(grep -cx -- "--resume" "$MOCK_DIR/calls/argv_1.log") -eq 0 ]]
 }
 
-@test "E2E: stderr warnings do not mask fast exit-zero API errors in default mode" {
-    export CB_NO_PROGRESS_THRESHOLD=3 CB_SAME_ERROR_THRESHOLD=5
-    printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}' > "$MOCK_DIR/responses/default.out"
-    printf 'fixture: harmless diagnostic\n' > "$MOCK_DIR/responses/default.stderr"
-    printf 'existing edit\n' >> src/seed.txt
+run_fast_background_fixture() {
     local i
     for i in 1 2 3 4 5 6; do
         printf '0\n' > "$MOCK_DIR/responses/${i}.sleep"
@@ -277,12 +273,24 @@ EOF
 
     # Bound the mock-only replay even if the breaker regresses.
     run "$E2E_TIMEOUT_CMD" --foreground -k 2 20 bash "$RALPH_SCRIPT"
+}
+
+assert_failed_background_cap() {
     assert_success
     assert_equal "$(mock_call_count)" "3"
     assert_equal "$(status_field status)" "halted"
     jq -e '.state == "OPEN" and .consecutive_same_error == 3 and .consecutive_no_progress == 3' \
         .ralph/.circuit_breaker_state
     [[ "$output" != *"Claude Code failed to start"* ]]
+}
+
+@test "E2E: stderr warnings do not mask fast exit-zero API errors in default mode" {
+    export CB_NO_PROGRESS_THRESHOLD=3 CB_SAME_ERROR_THRESHOLD=5
+    printf '%s\n' '{"type":"result","is_error":true,"result":"Prompt is too long"}' > "$MOCK_DIR/responses/default.out"
+    printf 'fixture: harmless diagnostic\n' > "$MOCK_DIR/responses/default.stderr"
+    printf 'existing edit\n' >> src/seed.txt
+    run_fast_background_fixture
+    assert_failed_background_cap
     grep -Fq '"is_error":true' .ralph/live.log
     grep -Fq 'fixture: harmless diagnostic' .ralph/live.log
     local response
@@ -290,6 +298,18 @@ EOF
         jq -e '.is_error == true' "$response"
         grep -Fq 'fixture: harmless diagnostic' "$response.stderr"
     done
+}
+
+@test "E2E: explicit stderr errors on exit zero halt despite existing dirty files" {
+    export CB_NO_PROGRESS_THRESHOLD=3 CB_SAME_ERROR_THRESHOLD=5
+    printf '%s\n' '{"type":"result","is_error":false,"result":"Wrapper returned normally"}' > "$MOCK_DIR/responses/default.out"
+    printf 'Error: authentication failed\n' > "$MOCK_DIR/responses/default.stderr"
+    printf 'existing edit\n' >> src/seed.txt
+
+    run_fast_background_fixture
+    assert_failed_background_cap
+    grep -Fq 'Error: authentication failed' .ralph/live.log
+    [[ "$output" != *"execution completed successfully"* ]]
 }
 
 # =============================================================================
@@ -301,6 +321,8 @@ EOF
 You've reached your 5-hour usage limit for Claude.
 Please try again later when your limit resets.
 EOF
+
+    printf 'fixture: harmless diagnostic %s\n' {1..40} > "$MOCK_DIR/responses/1.stderr"
 
     # Feed "2" (exit) to the interactive limit prompt
     run bash -c "printf '2' | '$E2E_TIMEOUT_CMD' --foreground -k 5 120 bash '$RALPH_SCRIPT'"

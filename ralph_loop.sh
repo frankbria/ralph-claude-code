@@ -2393,46 +2393,54 @@ EOF
     fi
 
     if [ $exit_code -eq 0 ]; then
-        # Check for is_error:true — API error despite exit code 0 (Issue #134, #199)
-        # Claude CLI can return exit code 0 with is_error:true for API 400 errors,
-        # OAuth token expiry, and tool use concurrency issues.
-        # This check MUST happen before progress file write and save_claude_session.
-        if [[ -f "$output_file" ]]; then
-            local json_is_error
-            json_is_error=$(jq -r '.is_error // false' "$output_file" 2>/dev/null || echo "false")
-            if [[ "$json_is_error" == "true" ]]; then
-                # Record only fresh tracked edits as progress. The breaker only
-                # needs a zero/nonzero signal; an error still counts as an error.
-                local tracked_after="" fresh_progress=0
-                if [[ -n "$tracked_before" ]] &&
-                    tracked_after=$(tracked_worktree_fingerprint "$tracked_base") &&
-                    [[ "$tracked_before" != "$tracked_after" ]]; then
-                    fresh_progress=1
-                fi
-                local error_msg
-                error_msg=$(jq -r '.result // "unknown API error"' "$output_file" 2>/dev/null || echo "unknown API error")
-                log_status "ERROR" "❌ Claude CLI returned is_error:true despite exit code 0: $error_msg"
-                echo '{"status": "failed", "error": "is_error:true", "timestamp": "'$(date '+%Y-%m-%d %H:%M:%S')'"}' > "$PROGRESS_FILE"
-
-                # Reset session to prevent infinite retry with bad session ID
-                if echo "$error_msg" | grep -qi "tool.use.concurrency\|concurrency"; then
-                    reset_session "tool_use_concurrency_error"
-                    log_status "WARN" "Session reset due to tool use concurrency error."
-                else
-                    reset_session "api_error_is_error_true"
-                    log_status "WARN" "Session reset due to API error (is_error:true)."
-                fi
-
-                # This response was not analyzed. Discard stale response metadata.
-                rm -f "$RESPONSE_ANALYSIS_FILE"
-                if ! record_loop_result "$loop_count" "$fresh_progress" "true" 0; then
-                    return 3
-                fi
-                return 1
+        # An exit-zero command can still report a structured API failure, or
+        # a wrapper can print an explicit failure on stderr. Classify those
+        # before treating the turn as successful or saving session state.
+        local failure_kind="" error_msg=""
+        if [[ -f "$output_file" ]] &&
+           [[ "$(jq -r '.is_error // false' "$output_file" 2>/dev/null)" == "true" ]]; then
+            failure_kind="is_error:true"
+            error_msg=$(jq -r '.result // "unknown API error"' "$output_file" 2>/dev/null || echo "unknown API error")
+            log_status "ERROR" "❌ Claude CLI returned is_error:true despite exit code 0: $error_msg"
+        elif [[ -s "$diagnostic_file" ]]; then
+            # Only explicit severity prefixes, not warnings that mention errors.
+            error_msg=$(tail -n 30 "$diagnostic_file" | grep -iE '^[[:space:]]*(error|api error|fatal):' | tail -n 1)
+            if [[ -n "$error_msg" ]]; then
+                failure_kind="cli_error_on_stderr"
+                log_status "ERROR" "❌ Claude CLI reported a failure despite exit code 0: $error_msg"
             fi
         fi
 
-        # Clear progress file (only after is_error check passes)
+        if [[ -n "$failure_kind" ]]; then
+            # Previously dirty files are not progress on a failed turn.
+            local tracked_after="" fresh_progress=0
+            if [[ -n "$tracked_before" ]] &&
+                tracked_after=$(tracked_worktree_fingerprint "$tracked_base") &&
+                [[ "$tracked_before" != "$tracked_after" ]]; then
+                fresh_progress=1
+            fi
+            printf '{"status":"failed","error":"%s","timestamp":"%s"}\n' \
+                "$failure_kind" "$(date '+%Y-%m-%d %H:%M:%S')" > "$PROGRESS_FILE"
+
+            if echo "$error_msg" | grep -qi "tool.use.concurrency\|concurrency"; then
+                reset_session "tool_use_concurrency_error"
+                log_status "WARN" "Session reset due to tool use concurrency error."
+            elif [[ "$failure_kind" == "is_error:true" ]]; then
+                reset_session "api_error_is_error_true"
+                log_status "WARN" "Session reset due to API error (is_error:true)."
+            else
+                reset_session "$failure_kind"
+            fi
+
+            # This response was not analyzed. Discard stale response metadata.
+            rm -f "$RESPONSE_ANALYSIS_FILE"
+            if ! record_loop_result "$loop_count" "$fresh_progress" "true" 0; then
+                return 3
+            fi
+            return 1
+        fi
+
+        # Mark the turn completed only after the failure checks pass.
         echo '{"status": "completed", "timestamp": "'$(date '+%Y-%m-%d %H:%M:%S')'"}' > "$PROGRESS_FILE"
 
         log_status "SUCCESS" "✅ Claude Code execution completed successfully"
@@ -2632,19 +2640,25 @@ EOF
             return 2  # Real API limit
         fi
 
-        # Layer 3: Filtered text fallback — only check tail, excluding tool result lines
-        # Filters out type:user, tool_result, and tool_use_id lines which contain echoed file content
-        if cli_output_with_diagnostics "$output_file" "$diagnostic_file" | tail -30 | grep -vE '"type"\s*:\s*"user"' | grep -v '"tool_result"' | grep -v '"tool_use_id"' | grep -qi "5.*hour.*limit\|limit.*reached.*try.*back\|usage.*limit.*reached"; then
+        # Layers 3/4: Bound each stream separately so a noisy diagnostic
+        # sidecar cannot hide a quota message at the end of stdout. Filter
+        # echoed tool/user content before testing the quota patterns.
+        local quota_text source_file
+        quota_text=$(
+            for source_file in "$output_file" "$diagnostic_file"; do
+                if [[ -s "$source_file" ]]; then
+                    tail -n 30 "$source_file"
+                    printf '\n'
+                fi
+            done | grep -vE '"type"[[:space:]]*:[[:space:]]*"user"|"tool_result"|"tool_use_id"'
+        )
+        if printf '%s\n' "$quota_text" | grep -qi "5.*hour.*limit\|limit.*reached.*try.*back\|usage.*limit.*reached"; then
             log_status "ERROR" "🚫 Claude API 5-hour usage limit reached"
-            return 2  # API limit detected via text fallback
+            return 2
         fi
-
-        # Layer 4: Extra Usage quota detection (Issue #100)
-        # Claude Code "Extra Usage" mode uses a different error message:
-        # "You're out of extra usage · resets 9pm"
-        if cli_output_with_diagnostics "$output_file" "$diagnostic_file" | tail -30 | grep -vE '"type"\s*:\s*"user"' | grep -v '"tool_result"' | grep -v '"tool_use_id"' | grep -qi "out of extra usage"; then
+        if printf '%s\n' "$quota_text" | grep -qi "out of extra usage"; then
             log_status "ERROR" "🚫 Claude Extra Usage quota exhausted"
-            return 2  # Extra Usage limit detected
+            return 2
         fi
 
         log_status "ERROR" "❌ Claude Code execution failed, check: $output_file"
