@@ -42,6 +42,8 @@ if [[ -n "${MOCK_DELAY:-}" ]]; then
 fi
 case "${MOCK_RESULT:-api_error}" in
     success) printf '%s\n' '{"type":"result","is_error":false,"result":"A successful turn"}' ;;
+    timeout) exit 124 ;;
+    failure) exit 1 ;;
     quota_stdout) printf "%s\n" "You've reached your 5-hour usage limit"; exit 1 ;;
     launch_failure) printf '%s\n' 'fixture: executable unavailable' >&2; exit 127 ;;
     *) printf '{"type":"result","is_error":true,"result":"%s"}\n' "${MOCK_ERROR_TEXT:-Prompt is too long}" ;;
@@ -357,11 +359,12 @@ init_submodule_fixture() {
 @test "nonzero background rate-limit diagnostics still pause retries" {
     init_circuit_breaker
     LIVE_OUTPUT=false
-    export MOCK_RESULT=launch_failure MOCK_WARNING="You've reached your 5-hour usage limit"
+    export MOCK_RESULT=failure MOCK_WARNING="You've reached your 5-hour usage limit"
     run execute_claude_code 1
     [ "$status" -eq 2 ]
     [[ "$output" == *"Claude API 5-hour usage limit reached"* ]]
     grep -Fq '5-hour usage limit' "$LIVE_LOG_FILE"
+    [[ "$output" != *"Claude Code failed to start"* ]]
 }
 
 @test "zero-exit stderr authentication failures halt even with a previously dirty tree" {
@@ -394,4 +397,24 @@ init_submodule_fixture() {
     [[ "$output" == *"Claude API 5-hour usage limit reached"* ]]
     grep -Fq '5-hour usage limit' "$LIVE_LOG_FILE"
     grep -Fq 'fixture: harmless diagnostic 40' "$LIVE_LOG_FILE"
+}
+
+@test "a fast background timeout does not show startup guidance" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    export MOCK_RESULT=timeout
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"execution timed out"* ]]
+    [[ "$output" != *"Claude Code failed to start"* ]]
+}
+
+@test "an unexecutable background command still shows startup guidance" {
+    init_circuit_breaker
+    LIVE_OUTPUT=false
+    chmod -x "$CLAUDE_CODE_CMD"
+    run execute_claude_code 1
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"exit code: 126"* ]]
+    [[ "$output" == *"Claude Code failed to start"* ]]
 }

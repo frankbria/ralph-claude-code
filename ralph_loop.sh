@@ -2303,7 +2303,7 @@ execute_claude_code() {
         CLAUDE_CHILD_PID=$claude_pid
         local progress_counter=0
 
-        # Preserve diagnostics for immediate nonzero exits (Issue #97), but
+        # Detect immediate launch failures (Issue #97), but
         # a child can finish successfully before monitoring starts.
         local exited_before_monitoring=false
         sleep 1
@@ -2362,7 +2362,7 @@ EOF
         if [[ -s "$output_file" || -s "$diagnostic_file" ]]; then
             cli_output_with_diagnostics "$output_file" "$diagnostic_file" > "$LIVE_LOG_FILE" 2>/dev/null || true
         fi
-        if [[ "$exited_before_monitoring" == "true" && "$exit_code" -ne 0 ]]; then
+        if [[ "$exited_before_monitoring" == "true" && ( "$exit_code" -eq 126 || "$exit_code" -eq 127 ) ]]; then
             local early_output=""
             early_output=$(cli_output_with_diagnostics "$output_file" "$diagnostic_file" | tail -5)
             log_status "ERROR" "❌ Claude Code process exited immediately (exit code: $exit_code)"
@@ -2375,7 +2375,6 @@ EOF
             echo -e "${YELLOW}Possible causes:${NC}"
             echo "  - '${CLAUDE_CODE_CMD}' command not found or not executable"
             echo "  - Claude Code CLI not installed"
-            echo "  - Authentication or configuration issue"
             echo ""
             echo -e "${YELLOW}To fix:${NC}"
             echo "  1. Verify Claude Code works: ${CLAUDE_CODE_CMD} --version"

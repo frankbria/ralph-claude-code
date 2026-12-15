@@ -324,6 +324,8 @@ EOF
 
     printf 'fixture: harmless diagnostic %s\n' {1..40} > "$MOCK_DIR/responses/1.stderr"
 
+    printf "0\n" > "$MOCK_DIR/responses/1.sleep"
+
     # Feed "2" (exit) to the interactive limit prompt
     run bash -c "printf '2' | '$E2E_TIMEOUT_CMD' --foreground -k 5 120 bash '$RALPH_SCRIPT'"
 
@@ -332,6 +334,7 @@ EOF
     assert_equal "$(status_field last_action)" "api_limit_exit"
     assert_equal "$(status_field status)" "stopped"
     assert_equal "$(status_field exit_reason)" "api_5hour_limit"
+    [[ "$output" != *"Claude Code failed to start"* ]]
 }
 
 # =============================================================================
