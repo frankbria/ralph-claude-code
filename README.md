@@ -736,7 +736,7 @@ Token tracking extracts `input_tokens + output_tokens` from each Claude response
 
 The circuit breaker automatically:
 - Detects API errors and rate limit issues with advanced two-stage filtering
-- Opens circuit after 3 loops with no progress or 5 loops with same errors
+- Opens the circuit after 3 consecutive loops without progress or 5 consecutive loops with errors, even if the error messages differ
 - Eliminates false positives from JSON fields containing "error"
 - Accurately detects stuck loops with multi-line error matching
 - Gradually recovers with half-open monitoring state
@@ -853,7 +853,7 @@ TEST_PERCENTAGE_THRESHOLD=30     # Flag if 30%+ loops are test-only
 **Circuit Breaker Thresholds:**
 ```bash
 CB_NO_PROGRESS_THRESHOLD=3       # Open circuit after 3 loops with no file changes
-CB_SAME_ERROR_THRESHOLD=5        # Open circuit after 5 loops with repeated errors
+CB_SAME_ERROR_THRESHOLD=5        # Open circuit after 5 consecutive loops with errors (legacy setting name)
 CB_OUTPUT_DECLINE_THRESHOLD=70   # Open circuit if output declines by >70%
 CB_COOLDOWN_MINUTES=30           # Minutes before OPEN → HALF_OPEN auto-recovery
 CB_AUTO_RESET=false              # true = reset to CLOSED on startup (bypasses cooldown)
