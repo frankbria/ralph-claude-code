@@ -300,10 +300,13 @@ assert_failed_background_cap() {
     done
 }
 
-@test "E2E: explicit stderr errors on exit zero halt despite existing dirty files" {
+@test "E2E: explicit stderr errors before long diagnostics halt despite existing dirty files" {
     export CB_NO_PROGRESS_THRESHOLD=3 CB_SAME_ERROR_THRESHOLD=5
     printf '%s\n' '{"type":"result","is_error":false,"result":"Wrapper returned normally"}' > "$MOCK_DIR/responses/default.out"
-    printf 'Error: authentication failed\n' > "$MOCK_DIR/responses/default.stderr"
+    {
+        printf 'Error: authentication failed\n'
+        printf 'Warning: diagnostic detail %s mentions an error\n' {1..40}
+    } > "$MOCK_DIR/responses/default.stderr"
     printf 'existing edit\n' >> src/seed.txt
 
     run_fast_background_fixture

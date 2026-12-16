@@ -2402,8 +2402,8 @@ EOF
             error_msg=$(jq -r '.result // "unknown API error"' "$output_file" 2>/dev/null || echo "unknown API error")
             log_status "ERROR" "❌ Claude CLI returned is_error:true despite exit code 0: $error_msg"
         elif [[ -s "$diagnostic_file" ]]; then
-            # Only explicit severity prefixes, not warnings that mention errors.
-            error_msg=$(tail -n 30 "$diagnostic_file" | grep -iE '^[[:space:]]*(error|api error|fatal):' | tail -n 1)
+            # Match explicit severity prefixes across stderr; trim matches, not input.
+            error_msg=$(grep -iE '^[[:space:]]*(error|api error|fatal):' "$diagnostic_file" | tail -n 1)
             if [[ -n "$error_msg" ]]; then
                 failure_kind="cli_error_on_stderr"
                 log_status "ERROR" "❌ Claude CLI reported a failure despite exit code 0: $error_msg"
