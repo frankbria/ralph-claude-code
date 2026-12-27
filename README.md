@@ -2,8 +2,7 @@
 
 [![CI](https://github.com/frankbria/ralph-claude-code/actions/workflows/test.yml/badge.svg)](https://github.com/frankbria/ralph-claude-code/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-0.11.5-blue)
-![Tests](https://img.shields.io/badge/tests-784%20passing-green)
+[![Release](https://img.shields.io/github/v/release/frankbria/ralph-claude-code)](https://github.com/frankbria/ralph-claude-code/releases)
 [![GitHub Issues](https://img.shields.io/github/issues/frankbria/ralph-claude-code)](https://github.com/frankbria/ralph-claude-code/issues)
 [![Mentioned in Awesome Claude Code](https://awesome.re/mentioned-badge.svg)](https://github.com/hesreallyhim/awesome-claude-code)
 [![Mentioned in Awesome Software Factories](https://awesome.re/mentioned-badge.svg)](https://github.com/varun1505/awesome-software-factories)
@@ -23,152 +22,73 @@ Ralph is an implementation of the Geoffrey Huntley's technique for Claude Code t
 
 ## Project Status
 
-**Version**: v0.11.5 - Active Development
-**Core Features**: Working and tested
-**Test Coverage**: 784 tests, 100% pass rate
+**Version**: v1.0.0 (Ralph Classic), released 2026-11-26. It gets bug and security fixes only, on the `release/1.x` branch.
+**Tests**: unit, integration and end-to-end suites run in CI on every pull request. `npm test` prints the current count.
 
 ### What's Working Now
 - Autonomous development loops with intelligent exit detection
-- **Dual-condition exit gate**: Requires BOTH completion indicators AND explicit EXIT_SIGNAL
+- Dual-condition exit gate: Requires BOTH completion indicators AND explicit EXIT_SIGNAL
 - Rate limiting with hourly reset (100 calls/hour, configurable)
 - Circuit breaker with advanced error detection (prevents runaway loops)
-- Response analyzer with semantic understanding and two-stage error filtering
-- **JSON output format support with automatic fallback to text parsing**
-- **Session continuity with `--resume` flag for context preservation (no session hijacking)**
-- **Session expiration with configurable timeout (default: 24 hours)**
-- **Modern CLI flags: `--output-format`, `--allowed-tools`, `--no-continue`**
-- **Interactive project enablement with `ralph-enable` wizard**
-- **`.ralphrc` configuration file for project settings**
-- **Live streaming output with `--live` flag for real-time Claude Code visibility**
-- **Log rotation: `ralph.log` rotates at 10MB, keeping 4 archived files**
-- **Dry-run mode (`--dry-run`) to simulate loops without API calls**
-- **Metrics tracking with `ralph-stats` analytics command (JSON Lines per-loop metrics)**
-- **Desktop notifications (`--notify`) for key loop events (macOS/Linux/terminal-bell)**
-- **Automatic git backup branches (`--backup`) with `--rollback` restore**
+- Response analyzer that parses Claude's JSON or text output (status, exit signal, files changed, questions), with two-stage error filtering
+- JSON output format support with automatic fallback to text parsing
+- Session continuity with `--resume` flag for context preservation (no session hijacking)
+- Session expiration with configurable timeout (default: 24 hours)
+- Modern CLI flags: `--output-format`, `--allowed-tools`, `--no-continue`
+- Interactive project enablement with `ralph-enable` wizard
+- `.ralphrc` configuration file for project settings
+- Live streaming output with `--live` flag for real-time Claude Code visibility
+- Log rotation: `ralph.log` rotates at 10MB, keeping 4 archived files
+- Dry-run mode (`--dry-run`) to simulate loops without API calls
+- Metrics tracking with `ralph-stats` analytics command (JSON Lines per-loop metrics)
+- Desktop notifications (`--notify`) for key loop events (macOS/Linux/terminal-bell)
+- Automatic git backup branches (`--backup`) with `--rollback` restore
 - Multi-line error matching for accurate stuck loop detection
 - 5-hour API limit handling with user prompts
 - tmux integration for live monitoring
 - PRD import functionality
-- **GitHub issue import: `ralph-import --github-issue` plus metadata filters (labels, title, assignee, milestone, state) with first/interactive/priority selection and `--dry-run` preview**
-- **CI/CD pipeline with GitHub Actions**
-- **Dedicated uninstall script for clean removal**
+- GitHub issue import: `ralph-import --github-issue` plus metadata filters (labels, title, assignee, milestone, state) with first/interactive/priority selection and `--dry-run` preview
+- CI/CD pipeline with GitHub Actions
+- Dedicated uninstall script for clean removal
 
-### Recent Improvements
+### Release Notes
 
-**Unreleased - Security: `.ralphrc` is parsed as data** (#346)
-- `.ralphrc` is no longer executed with `source`: only `KEY=VALUE` lines for known keys are applied, with literal values. Shell syntax (`$VAR`, `$(...)`, chained commands) is rejected with a warning — **breaking** for `.ralphrc` files that relied on it
-- `CLAUDE_CODE_CMD`, `RALPH_SHELL_INIT_FILE`, `SANDBOX_DOCKER_IMAGE`, `SANDBOX_E2B_TEMPLATE` and `SANDBOX_DOCKER_NETWORK` (no `host`) accept only stock values from `.ralphrc`; set custom values as environment variables (or `--sandbox-*` flags). Applies to `ralph`, `ralph-import` and `ralph-queue`. See [docs/CLI_OPTIONS.md](docs/CLI_OPTIONS.md#common-ralphrc-patterns)
-
-**v0.11.5 - Community Bug Fixes** (latest)
-- Fixed API limit false positive: Timeout (exit code 124) no longer misidentified as API 5-hour limit (#183)
-- Three-layer API limit detection: timeout guard → structural JSON (`rate_limit_event`) → filtered text fallback
-- Unattended mode: API limit prompt now auto-waits on timeout instead of exiting
-- Fixed bash 3.x compatibility: `${,,}` lowercase substitution replaced with POSIX `tr` (#187)
-- Added 8 new tests for API limit detection (548 → 566 tests)
-
-**v0.11.4 - Bug Fixes & Compatibility**
-- Fixed progress detection: Git commits within a loop now count as progress (#141)
-- Fixed checkbox regex: Date entries `[2026-01-29]` no longer counted as checkboxes (#144)
-- Fixed session hijacking: Use `--resume <session_id>` instead of `--continue` (#151)
-- Fixed EXIT_SIGNAL override: `STATUS: COMPLETE` with `EXIT_SIGNAL: false` now continues working (#146)
-- Fixed ralph-import hanging indefinitely (added `--print` flag for non-interactive mode)
-- Fixed ralph-import absolute path handling
-- Fixed cross-platform date commands for macOS with Homebrew coreutils
-- Added configurable circuit breaker thresholds via environment variables (#99)
-- Added tmux support for non-zero `base-index` configurations
-- Added 13 new regression tests for progress detection and checkbox regex
-
-**v0.11.3 - Live Streaming & Beads Fix**
-- Added live streaming output mode with `--live` flag for real-time Claude Code visibility (#125)
-- Fixed beads task import using correct `bd list` arguments (#150)
-- Applied CodeRabbit review fixes: camelCase variables, status-respecting fallback, jq guards
-- Added 12 new tests for live streaming and beads import improvements
-
-**v0.11.2 - Setup Permissions Fix**
-- Fixed issue #136: `ralph-setup` now creates `.ralphrc` with consistent tool permissions
-- Updated default `ALLOWED_TOOLS` to include `Edit`, `Bash(npm *)`, and `Bash(pytest)`
-- Both `ralph-setup` and `ralph-enable` now create identical `.ralphrc` configurations
-- Monitor now forwards all CLI parameters to inner ralph loop (#126)
-- Added 16 new tests for permissions and parameter forwarding
-
-**v0.11.1 - Completion Indicators Fix**
-- Fixed premature exit after exactly 5 loops in JSON output mode
-- `completion_indicators` now only accumulates when `EXIT_SIGNAL: true`
-- Aligns with documented dual-condition exit gate behavior
-
-**v0.11.0 - Ralph Enable Wizard**
-- Added `ralph-enable` interactive wizard for enabling Ralph in existing projects
-- 5-phase wizard: Environment Detection → Task Source Selection → Configuration → File Generation → Verification
-- Auto-detects project type (TypeScript, Python, Rust, Go) and framework (Next.js, FastAPI, Django)
-- Imports tasks from beads, GitHub Issues, or PRD documents
-- Added `ralph-enable-ci` non-interactive version for CI/automation
-- New library components: `enable_core.sh`, `wizard_utils.sh`, `task_sources.sh`
-
-**v0.10.1 - Bug Fixes & Monitor Path Corrections**
-- Fixed `ralph_monitor.sh` hardcoded paths for v0.10.0 compatibility
-- Fixed EXIT_SIGNAL parsing in JSON format
-- Added safety circuit breaker (force exit after 5 consecutive completion indicators)
-- Fixed checkbox parsing for indented markdown
-
-**v0.10.0 - .ralph/ Subfolder Structure (BREAKING CHANGE)**
-- **Breaking**: Moved all Ralph-specific files to `.ralph/` subfolder
-- Project root stays clean: only `src/`, `README.md`, and user files remain
-- Added `ralph-migrate` command for upgrading existing projects
-
-<details>
-<summary>Earlier versions (v0.9.x)</summary>
-
-**v0.9.9 - EXIT_SIGNAL Gate & Uninstall Script**
-- Fixed premature exit bug: completion indicators now require Claude's explicit `EXIT_SIGNAL: true`
-- Added dedicated `uninstall.sh` script for clean Ralph removal
-
-**v0.9.8 - Modern CLI for PRD Import**
-- Modernized `ralph_import.sh` to use Claude Code CLI JSON output format
-- Enhanced error handling with structured JSON error messages
-
-**v0.9.7 - Session Lifecycle Management**
-- Complete session lifecycle management with automatic reset triggers
-- Added `--reset-session` CLI flag for manual session reset
-
-**v0.9.6 - JSON Output & Session Management**
-- Extended `parse_json_response()` to support Claude Code CLI JSON format
-- Added session management functions
-
-**v0.9.5 - v0.9.0** - PRD import tests, project setup tests, installation tests, prompt file fix, modern CLI commands, circuit breaker enhancements
-
-</details>
+Notes for v1.0.0 are on the [releases page](https://github.com/frankbria/ralph-claude-code/releases). Notes for
+v0.9 to v0.11 lived in this README until v1.0.0: see the
+[README at v1.0.0](https://github.com/frankbria/ralph-claude-code/blob/v1.0.0/README.md#recent-improvements).
+The change most likely to affect an upgrade: `.ralphrc` is parsed as data and never executed (#346, in v1.0.0), so
+shell syntax in it is rejected. See [Project Configuration](#project-configuration-ralphrc).
 
 ### In Progress
 - **The `/goal` companion plugin** ([vision](docs/vision.md), [ADR 0003](docs/adr/0003-rotation-strategy.md)) in [`packages/`](packages): `context-packet` (the shared `IO` and provider contract), `ralph-core` (agent-independent logic), `adapter-claude-code` (the Claude Code plugin `ralph`) and `cli`. Milestone M1 (goal persistence) is under way; try it with `claude --plugin-dir packages/adapter-claude-code`: set a `/goal`, and Ralph keeps it across a manual `/clear` (re-armed automatically unless it was met or cleared), shows `ralph: goal active · ctx 212K/1M · rotation 0` under the prompt, and answers `/ralph status`, `/ralph pause` and `/ralph resume`. Not published yet.
 - Expanding test coverage
-- [Automated badge updates](#138)
 - [Multi-provider agent abstraction](docs/adr/0001-multi-provider-agent-abstraction.md) — decoupling Ralph from `claude` so any headless coding CLI (Codex, Gemini, OpenCode, Droid, Kilocode, Copilot) can drive the loop ([`multi-provider`](https://github.com/frankbria/ralph-claude-code/labels/multi-provider) epic; see also the [agent adapter contract](docs/adr/0002-agent-adapter-contract.md))
 
-**Timeline to v1.0**: final polish underway | [Full roadmap](IMPLEMENTATION_PLAN.md) | **Contributions welcome!**
+Ralph Classic is feature-complete at v1.0.0; new work goes into the plugin above. [Original roadmap](IMPLEMENTATION_PLAN.md) · Contributions welcome.
 
 ## Features
 
-- **Autonomous Development Loop** - Continuously executes Claude Code with your project requirements
-- **Intelligent Exit Detection** - Dual-condition check requiring BOTH completion indicators AND explicit EXIT_SIGNAL
-- **Session Continuity** - Preserves context across loop iterations with automatic session management
-- **Session Expiration** - Configurable timeout (default: 24 hours) with automatic session reset
-- **Rate Limiting** - Built-in API call management with hourly limits and countdown timers
-- **5-Hour API Limit Handling** - Three-layer detection (timeout guard, JSON parsing, filtered text) with auto-wait for unattended mode
-- **Live Monitoring** - Real-time dashboard showing loop status, progress, and logs
-- **Task Management** - Structured approach with prioritized task lists and progress tracking
-- **Project Templates** - Quick setup for new projects with best-practice structure
-- **Interactive Project Setup** - `ralph-enable` wizard for existing projects with task import
-- **Configuration Files** - `.ralphrc` for project-specific settings and tool permissions
-- **Comprehensive Logging** - Detailed execution logs with timestamps and status tracking
-- **Configurable Timeouts** - Set execution timeout for Claude Code operations (1-120 minutes)
-- **Verbose Progress Mode** - Optional detailed progress updates during execution
-- **Response Analyzer** - AI-powered analysis of Claude Code responses with semantic understanding
-- **Circuit Breaker** - Advanced error detection with two-stage filtering, multi-line error matching, and automatic recovery
-- **CI/CD Integration** - GitHub Actions workflow with automated testing
-- **Clean Uninstall** - Dedicated uninstall script for complete removal
-- **Live Streaming Output** - Real-time visibility into Claude Code execution with `--live` flag
-- **Docker Sandbox Execution** - Run Claude Code in an isolated container with `--sandbox docker` (resource limits, network policy, secure credential handoff)
-- **E2B Cloud Sandbox Execution** - Run Claude Code in an E2B cloud sandbox with `--sandbox e2b` (file sync, session recovery, cost tracking with `--sandbox-max-cost`)
+- Autonomous Development Loop: Continuously executes Claude Code with your project requirements
+- Intelligent Exit Detection: Dual-condition check requiring BOTH completion indicators AND explicit EXIT_SIGNAL
+- Session Continuity: Preserves context across loop iterations with automatic session management
+- Session Expiration: Configurable timeout (default: 24 hours) with automatic session reset
+- Rate Limiting: Built-in API call management with hourly limits and countdown timers
+- 5-Hour API Limit Handling: Three-layer detection (timeout guard, JSON parsing, filtered text) with auto-wait for unattended mode
+- Live Monitoring: Real-time dashboard showing loop status, progress, and logs
+- Task Management: Structured approach with prioritized task lists and progress tracking
+- Project Templates: Quick setup for new projects with best-practice structure
+- Interactive Project Setup: `ralph-enable` wizard for existing projects with task import
+- Configuration Files: `.ralphrc` for project-specific settings and tool permissions
+- Comprehensive Logging: Detailed execution logs with timestamps and status tracking
+- Configurable Timeouts: Set execution timeout for Claude Code operations (1-120 minutes)
+- Verbose Progress Mode: Optional detailed progress updates during execution
+- Response Analyzer: parses each Claude Code response (JSON, with a text fallback) for status, exit signal, files changed and questions
+- Circuit Breaker: Advanced error detection with two-stage filtering, multi-line error matching, and automatic recovery
+- CI/CD Integration: GitHub Actions workflow with automated testing
+- Clean Uninstall: Dedicated uninstall script for complete removal
+- Live Streaming Output: Real-time visibility into Claude Code execution with `--live` flag
+- Docker Sandbox Execution: Run Claude Code in an isolated container with `--sandbox docker` (resource limits, network policy, secure credential handoff)
+- E2B Cloud Sandbox Execution: Run Claude Code in an E2B cloud sandbox with `--sandbox e2b` (file sync, session recovery, cost tracking with `--sandbox-max-cost`)
 
 ## Quick Start
 
@@ -194,7 +114,7 @@ cd ralph-claude-code
 ./install.sh
 ```
 
-This adds `ralph`, `ralph-monitor`, `ralph-setup`, `ralph-import`, `ralph-queue`, `ralph-migrate`, `ralph-enable`, and `ralph-enable-ci` commands to your PATH.
+This adds `ralph`, `ralph-monitor`, `ralph-setup`, `ralph-import`, `ralph-queue`, `ralph-migrate`, `ralph-enable`, `ralph-enable-ci` and `ralph-stats` to `~/.local/bin`, which must be on your PATH.
 
 > **Note**: You only need to do this once per system. After installation, you can delete the cloned repository if desired.
 
@@ -319,21 +239,23 @@ Ralph operates on a simple but powerful cycle:
 Ralph uses a **dual-condition check** to prevent premature exits during productive iterations:
 
 **Exit requires BOTH conditions:**
-1. `completion_indicators >= 2` (heuristic detection from natural language patterns)
-2. Claude's explicit `EXIT_SIGNAL: true` in the RALPH_STATUS block
+1. `completion_indicators >= 2`: Claude has set `EXIT_SIGNAL: true` in at least two loops of this run. The
+   count starts at zero each time `ralph` starts, and a loop counts only when Claude set the signal explicitly.
+2. Claude's explicit `EXIT_SIGNAL: true` in the RALPH_STATUS block of the current loop.
+
+In the default JSON output mode, only an explicit `EXIT_SIGNAL: true` can signal completion; words like "done"
+in Claude's output don't count. In text mode, a high-confidence completion pattern can also set it.
 
 **Example behavior:**
 ```
-Loop 5: Claude outputs "Phase complete, moving to next feature"
-        → completion_indicators: 3 (high confidence from patterns)
-        → EXIT_SIGNAL: false (Claude says more work needed)
-        → Result: CONTINUE (respects Claude's explicit intent)
+Loop 5: STATUS: COMPLETE, EXIT_SIGNAL: false ("phase done, more phases remain")
+        → not counted; Result: CONTINUE (the explicit signal wins)
 
-Loop 8: Claude outputs "All tasks complete, project ready"
-        → completion_indicators: 4
-        → EXIT_SIGNAL: true (Claude confirms done)
-        → Result: EXIT with "project_complete"
+Loop 7: EXIT_SIGNAL: true   → completion_indicators: 1 → CONTINUE
+Loop 8: EXIT_SIGNAL: true   → completion_indicators: 2 → EXIT with "project_complete"
 ```
+
+As a safety stop, Ralph also exits once Claude has set `EXIT_SIGNAL: true` five times.
 
 **Other exit conditions:**
 - All tasks in `.ralph/fix_plan.md` marked complete — except unchecked items under **optional sections**
@@ -705,8 +627,8 @@ CLAUDE_OUTPUT_FORMAT="json"
 # Token budget per hour (0 = disabled). One Claude call can use 100k+ tokens.
 #MAX_TOKENS_PER_HOUR=500000
 
-# Tool permissions
-ALLOWED_TOOLS="Write,Read,Edit,Bash(git *),Bash(npm *),Bash(pytest)"
+# Tool permissions (the default that ralph-setup and ralph-enable write)
+ALLOWED_TOOLS="Write,Read,Edit,Bash(git add *),Bash(git commit *),Bash(git diff *),Bash(git log *),Bash(git status),Bash(git status *),Bash(git push *),Bash(git pull *),Bash(git fetch *),Bash(git checkout *),Bash(git branch *),Bash(git stash *),Bash(git merge *),Bash(git tag *),Bash(npm *),Bash(pytest)"
 
 # Session management
 SESSION_CONTINUITY=true
@@ -716,6 +638,16 @@ SESSION_EXPIRY_HOURS=24
 CB_NO_PROGRESS_THRESHOLD=3
 CB_SAME_ERROR_THRESHOLD=5
 ```
+
+**What this lets Claude do unattended.** Ralph doesn't skip Claude Code's permission checks
+(`--dangerously-skip-permissions` is never used). Claude can use only the tools in `ALLOWED_TOOLS`, and a denied
+command stops the loop with instructions. The default list lets Claude:
+- edit files;
+- commit, push, pull, merge, check out and tag in git;
+- run any `npm` command (including package scripts) and `pytest`.
+
+Narrow it in `.ralphrc` if you don't want pushes or merges. The default deliberately leaves out `git clean` and
+`git rm`.
 
 ### Rate Limiting & Circuit Breaker
 
@@ -921,8 +853,8 @@ my-project/
 
 ## System Requirements
 
-- **Bash 4.0+** - For script execution
-- **Claude Code CLI** - `npm install -g @anthropic-ai/claude-code` (or use npx — set `CLAUDE_CODE_CMD` in `.ralphrc`)
+- **Bash 3.2+** - The scripts avoid bash 4 features, so macOS's default bash works
+- **Claude Code CLI** 2.0.76 or later - `npm install -g @anthropic-ai/claude-code` (or use npx — set `CLAUDE_CODE_CMD` in `.ralphrc`)
 - **tmux** - Terminal multiplexer for integrated monitoring (recommended)
 - **jq** - JSON processing for status tracking
 - **Git** - Version control (projects are initialized as git repos)
@@ -941,10 +873,10 @@ If you want to run the test suite:
 # Install BATS testing framework
 npm install -g bats bats-support bats-assert
 
-# Run unit + integration tests (771 tests)
+# Run unit + integration tests
 npm test
 
-# Run end-to-end tests (13 tests; full ralph_loop.sh subprocess runs)
+# Run end-to-end tests (full ralph_loop.sh subprocess runs)
 npm run test:e2e
 
 # Run specific test suites
@@ -970,8 +902,8 @@ bats tests/integration/test_installation.bats
 ```
 
 Current test status:
-- **784 tests** across 34 test files
-- **100% pass rate** (784/784 passing)
+- Unit, integration and end-to-end suites (bats), run in CI on every pull request
+- A 100% pass rate is required to merge
 - Comprehensive unit, integration, and end-to-end tests
 - Specialized tests for JSON parsing, CLI flags, circuit breaker, EXIT_SIGNAL behavior, enable wizard, and installation workflows
 - True E2E suite running ralph_loop.sh as a subprocess against a mock Claude CLI (`tests/e2e/`)
@@ -1079,7 +1011,7 @@ cd ralph-claude-code
 
 # Install dependencies and run tests
 npm install
-npm test && npm run test:e2e  # All 784 tests must pass
+npm test && npm run test:e2e  # All tests must pass
 ```
 
 ### Priority Contribution Areas
@@ -1187,43 +1119,18 @@ tmux attach -t <name>     # Reattach to detached session
 
 ## Development Roadmap
 
-Ralph is under active development with a clear path to v1.0.0. See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the complete roadmap.
+[IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) holds the original roadmap to v1.0.0.
 
-### Current Status: v0.11.5
+### Current Status: v1.0.0 (Ralph Classic)
 
-**What's Delivered:**
-- Core loop functionality with intelligent exit detection
-- **Dual-condition exit gate** (completion indicators + EXIT_SIGNAL)
-- Rate limiting (100 calls/hour) and circuit breaker pattern
-- Response analyzer with semantic understanding
-- **784 comprehensive tests** (100% pass rate)
-- **Live streaming output mode** for real-time Claude Code visibility
-- **Log rotation, dry-run mode, metrics (`ralph-stats`), desktop notifications, and git backup/rollback**
-- tmux integration and live monitoring
-- PRD import functionality with modern CLI JSON parsing
-- Installation system and project templates
-- Modern CLI commands with JSON output support
-- CI/CD pipeline with GitHub Actions
-- **Interactive `ralph-enable` wizard for existing projects**
-- **`.ralphrc` configuration file support**
-- Session lifecycle management with auto-reset triggers
-- Session expiration with configurable timeout
-- Dedicated uninstall script
+Ralph Classic is complete. Everything under [What's Working Now](#whats-working-now) shipped in v1.0.0 on
+2026-11-26. From here it gets bug and security fixes only, on the `release/1.x` branch.
 
-**Test Coverage:**
-- **784 tests across 34 test files** — unit, integration, and end-to-end (100% pass rate)
-- See [TESTING.md](TESTING.md) for the per-suite breakdown and how to run each category
+### Next: the `/goal` Companion
 
-### Path to v1.0.0
-
-**Completed milestones**: installation/setup workflow tests, tmux integration tests, monitor dashboard tests, end-to-end full-loop tests, log rotation, dry-run mode, metrics (`ralph-stats`), desktop notifications, and git backup/rollback.
-
-**Remaining**
-- Final documentation sweep and release prep
-- Supply-chain hardening for CI workflows ([#275](https://github.com/frankbria/ralph-claude-code/issues/275))
-- Real-world feedback from the [open issues](https://github.com/frankbria/ralph-claude-code/issues) backlog
-
-See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for detailed progress tracking.
+The next Ralph is a Claude Code plugin that rotates context at safe points: see [In Progress](#in-progress),
+[docs/vision.md](docs/vision.md) and [#367](https://github.com/frankbria/ralph-claude-code/issues/367). See
+[IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for detailed progress tracking.
 
 ### How to Contribute
 Ralph is seeking contributors! See [CONTRIBUTING.md](CONTRIBUTING.md) for the complete guide. Priority areas:
