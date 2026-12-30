@@ -25,6 +25,5 @@ jobs:
       issues: write
       id-token: write
     secrets:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       KIMI_API_KEY: ${{ secrets.MODEL_API_KEY }}
       MODEL_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
